@@ -221,8 +221,9 @@ Game/
   모바일/헤드리스에서도 보인다. 헤드리스 31/31 PASS·`Main` exit 0 유지.
 - **BGM 제거 + 앱 이름 + FPS 끊김 완화(2026-06-28)** — ① `AudioManager.play_bgm()`을 no-op으로 만들어
   배경음 끔(SFX는 유지). ② Android 앱 라벨을 **"Magrous Story"**로(`export_presets.cfg` `package/name`;
-  unique_name=`org.godotengine.nordic` 유지). ③ **프레임 페이싱**(`WindowFit._ready`에서 전 플랫폼
-  `Engine.max_fps=60`+vsync) + **렌더러 인지 후처리 게이팅**: `RenderingServer.get_current_rendering_method()`로
+  unique_name=`org.godotengine.nordic` 유지). ③ **프레임 페이싱**(`WindowFit._ready`에서 headless 제외
+  전 플랫폼 `Engine.max_fps=60`+vsync — headless는 `max_fps`가 더미 서버의 메인 루프도 throttle하므로
+  제외해 `--quit-after N` CLI 검증이 느려지지 않게 한다) + **렌더러 인지 후처리 게이팅**: `RenderingServer.get_current_rendering_method()`로
   `forward_plus`에서만 태양 그림자·SSAO를 켜고, 폰(`gl_compatibility`)에선 끈다(거긴 directional 그림자가
   애초에 안 그려져 순수 낭비 — 실루엣 그림자가 접지 담당, 시각 손실 없음). + **FX 리소스 캐싱**:
   처치 폭발·익사 첨벙 이펙트의 Mesh/Material을 `_build_fx_resources()`에서 1회 생성·재사용(전투 중 할당·셰이더 스파이크 제거).
