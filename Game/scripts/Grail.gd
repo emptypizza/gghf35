@@ -38,6 +38,10 @@ func _build_visual() -> void:
 	var sprite := CharacterMesh.build_billboard("res://scripts/gen/props/cart.png", 1.7)
 	if sprite != null:
 		_body.add_child(sprite)
+		# 바닥 실루엣 그림자: self(루트) 자식 → bob/무적깜빡임과 무관하게 접지를 유지.
+		var shadow := CharacterMesh.make_sprite_shadow(sprite.texture, 1.7)
+		if shadow != null:
+			add_child(shadow)
 		return
 
 	# 바닥 짐칸 판자.
@@ -161,6 +165,9 @@ func _build_visual() -> void:
 	grail.material_override = _grail_glow
 	grail.position = Vector3(0, 1.56, 0)
 	_body.add_child(grail)
+
+	# 프리미티브 마차 접지 그림자(self 루트 자식 → bob과 무관). 폭 넓은 마차라 큰 타원 blob.
+	add_child(CharacterMesh.make_blob_shadow(0.62))
 
 func _process(delta: float) -> void:
 	# 위아래 bob

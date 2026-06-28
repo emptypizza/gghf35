@@ -24,6 +24,15 @@ const NATIVE_HEIGHT := {
 const FALLBACK_NATIVE_H := 45.0
 const DEFAULT_IDLE := ["Idle", "Idle01", "Idle02"]
 
+# 한낮 태양이 진행하는 방향(light travel). 빌보드 실루엣 그림자가 어느 쪽으로 늘어질지 결정한다.
+# 기본값은 GameManager의 태양 회전(-52,-40,0)에서 유도한 근사. _build_environment가 실제
+# 라이트 노드 기준으로 set_sun_direction()으로 정밀 갱신한다(모든 렌더러에서 그림자 방향 일치).
+static var sun_dir := Vector3(0.396, -0.788, -0.472).normalized()
+
+static func set_sun_direction(direction: Vector3) -> void:
+	if direction.length_squared() > 0.0001:
+		sun_dir = direction.normalized()
+
 # 실패 시 {} 반환 → 호출부가 스프라이트/프리미티브로 폴백.
 static func build(glb_path: String, target_height: float, idle_names: Array = DEFAULT_IDLE) -> Dictionary:
 	if not ResourceLoader.exists(glb_path):
@@ -92,7 +101,7 @@ static func _blob_texture() -> Texture2D:
 			var d := Vector2(x - c, y - c).length() / c  # 0(중심)~~1.41(모서리)
 			var a := clampf(1.0 - d, 0.0, 1.0)
 			a = a * a  # 가장자리 부드럽게
-			img.set_pixel(x, y, Color(0, 0, 0, a * 0.5))
+			img.set_pixel(x, y, Color(0, 0, 0, a * 0.62))  # 밝은 잔디 위에서도 또렷이 읽히게.
 	_blob_tex = ImageTexture.create_from_image(img)
 	return _blob_tex
 
@@ -112,6 +121,50 @@ static func make_blob_shadow(radius: float = 0.42) -> MeshInstance3D:
 	mi.material_override = m
 	mi.position.y = 0.03
 	return mi
+
+# 실루엣 그림자: 캐릭터의 (빌보드)텍스처를 바닥에 눕혀 검게 투영한 평면 스프라이트.
+# blob과 달리 텍스처 알파 모양 그대로라 "캐릭터 실루엣에 맞는" 그림자가 된다.
+# 라이트 그림자에 의존하지 않으므로 데스크톱/모바일/헤드리스 모두에서 동일하게 그려진다.
+#   tex        : 캐릭터 스프라이트 텍스처(투명 PNG)
+#   world_size : 캐릭터의 월드 크기(height/width 기준, 캐릭터 빌보드와 동일 값)
+#   fit        : "height"(높이 기준) | "width"
+#   hframes/vframes : 스프라이트 시트면 프레임 격자(그림자도 같은 프레임을 보이게 동기화 가능)
+# 호출부는 캐릭터 루트(hop/스쿼시를 안 받는 노드)에 add_child 해야 바닥에 머문다.
+# 시트 그림자는 반환된 Sprite3D.frame을 캐릭터 프레임과 함께 갱신한다.
+static func make_sprite_shadow(tex: Texture2D, world_size: float, fit: String = "height", hframes: int = 1, vframes: int = 1) -> Sprite3D:
+	if tex == null:
+		return null
+	var hf := maxi(hframes, 1)
+	var vf := maxi(vframes, 1)
+	var s := Sprite3D.new()
+	s.texture = tex
+	s.hframes = hf
+	s.vframes = vf
+	s.shaded = false
+	s.transparent = true
+	s.modulate = Color(0.0, 0.0, 0.0, 0.55)  # 반투명 검정 → 텍스처 알파 모양만 남는다(또렷한 실루엣).
+	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+	s.render_priority = -1  # 타일 위·캐릭터 아래(투명 정렬 안정화).
+	var frame_h := float(tex.get_height()) / float(vf)
+	var frame_w := float(tex.get_width()) / float(hf)
+	var denom := frame_h if fit == "height" else frame_w
+	s.pixel_size = world_size / maxf(denom, 1.0)
+
+	# 태양 진행 방향의 수평 성분으로 그림자를 늘인다(머리=먼 쪽, 발=캐릭터 발밑).
+	var h := Vector3(sun_dir.x, 0.0, sun_dir.z)
+	if h.length_squared() < 0.0001:
+		h = Vector3(0.4, 0.0, -0.5)
+	h = h.normalized()
+	var vert := maxf(-sun_dir.y, 0.05)
+	var horiz := Vector2(sun_dir.x, sun_dir.z).length()
+	var len_factor := clampf(horiz / vert, 0.45, 1.7)  # 태양이 낮을수록 길어진다.
+	# 바닥에 눕히고(-90° about X) 머리(local +Y)가 h를 향하도록 yaw.
+	var phi := atan2(-h.x, -h.z)
+	s.rotation = Vector3(-PI / 2.0, phi, 0.0)
+	s.scale = Vector3(1.0, len_factor, 1.0)  # 길이 방향만 신축(폭=실루엣 폭 유지).
+	var half_len := frame_h * s.pixel_size * len_factor * 0.5
+	s.position = h * half_len + Vector3(0.0, 0.04, 0.0)  # 발밑이 캐릭터 발에, 살짝 띄워 z-fight 방지.
+	return s
 
 # 루프 재생: names 중 처음 존재하는 클립을 LOOP로 재생. 없으면 첫 클립. 반환=재생한 이름.
 static func play_loop(ap: AnimationPlayer, names: Array) -> String:

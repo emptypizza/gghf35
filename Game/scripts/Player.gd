@@ -10,6 +10,7 @@ var _model: Node3D       # pivot 노드 (hop/squash/회전 대상). 안쪽에 �
 var _anim: AnimationPlayer
 var _sprite: Sprite3D    # 4방향 빌보드 주인공(있으면 glb 대신 사용)
 var _dir_tex := {}       # "front"/"back"/"left"/"right" -> Texture2D
+var _shadow: Node3D      # 바닥 실루엣 그림자(빌보드면 실루엣, glb 폴백이면 blob)
 
 # Godot forward(local -Z)를 이동 방향으로 돌리기 위한 보정각(+180°).
 const MODEL_YAW_OFFSET: float = PI
@@ -30,10 +31,21 @@ const KNIGHT_TEX := {
 }
 
 func _ready() -> void:
-	# 발밑 블롭 그림자(self 자식 → hop/스쿼시와 무관하게 바닥에 머문다). 영웅 교체와도 독립.
-	add_child(CharacterMesh.make_blob_shadow(0.40))
 	_build_visual()
+	# 발밑 그림자(self 자식 → hop/스쿼시와 무관하게 바닥에 머문다). 빌보드면 실루엣, glb면 blob.
+	_install_shadow()
 	position = GridUtil.cell_to_world(cx, cz, 0.0)
+
+# 현재 비주얼(빌보드 스프라이트 / glb)에 맞는 바닥 그림자를 단다.
+func _install_shadow() -> void:
+	if _shadow != null and is_instance_valid(_shadow):
+		_shadow.queue_free()
+	_shadow = null
+	if _sprite != null:
+		_shadow = CharacterMesh.make_sprite_shadow(_sprite.texture, KNIGHT_HEIGHT)
+	if _shadow == null:
+		_shadow = CharacterMesh.make_blob_shadow(0.40)  # glb 폴백: 둥근 blob.
+	add_child(_shadow)
 
 func _build_visual() -> void:
 	# 1순위: 흰머리 기사 4방향 빌보드 스프라이트(레퍼런스 아트). 실패 시 영웅 glb로 폴백.
@@ -76,6 +88,7 @@ func rebuild_visual() -> void:
 	_anim = null
 	_sprite = null
 	_build_visual()
+	_install_shadow()  # 비주얼이 바뀌면 그림자도 재설치(실루엣 ↔ blob).
 
 func _process(_delta: float) -> void:
 	if _hopping:
@@ -138,6 +151,8 @@ func _face_direction(dx: int, dz: int) -> void:
 			key = "right"   # move_right → 우측(좌측 반전)
 		if key != "" and _dir_tex.has(key):
 			_sprite.texture = _dir_tex[key]
+			if _shadow is Sprite3D:
+				(_shadow as Sprite3D).texture = _dir_tex[key]  # 그림자 실루엣도 바라보는 방향에 맞춘다.
 		return
 	var yaw := atan2(dx, dz) + MODEL_YAW_OFFSET
 	_model.rotation = Vector3(0, yaw, 0)

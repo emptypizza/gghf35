@@ -132,12 +132,18 @@ Game/
   - **2026-06-27 비주얼 패스**: `Size`를 7→**11**로 넓혀 보드 폭·가장자리 소품·전방 레인을 더 보여준다(`CAMERA_LOOK_AHEAD` 7→8.5, 오프셋 높이 11→12). 게임플레이/입력/액터 로직은 불변.
 - 데스크톱 테스트 창은 시작 시 모니터에 맞춰 9:16을 유지한 채 자동 리사이즈하고 중앙 정렬한다(`WindowFit` autoload). 모바일/헤드리스에서는 비활성화한다.
 - 세로 화면용 look-ahead를 적용해 카메라가 포커스보다 +z 앞을 바라보며, 액션은 화면 하단 1/3 근처에 두고 진행 레인이 위쪽으로 길게 차도록 한다.
-- **무드 라이팅**(2026-06-27, 2026-06-28 강화): `ProceduralSkyMaterial` 한낮 하늘 + 하늘 기반 앰비언트
-  + 따뜻한 태양광(`energy 1.35`, 부드러운 그림자 `shadow_opacity 0.72`/`blur 1.4`) + Filmic 톤맵
-  (`exposure 1.05`). **2026-06-28**: `adjustment_*`(밝기 1.03·대비 1.06·**채도 1.16**)와 강한 블룸
-  (`glow_intensity 0.55`·`SCREEN` 블렌드)으로 `mokup1.png`의 쨍한 러시 톤·발광을 강조하고,
-  **반대편 채움광**(`DirectionalLight3D`, 그림자 off, 차가운 하늘색 `0.42`)으로 캐릭터·동행 glb의
-  그늘면이 검게 죽지 않게 복원했다.
+- **무드 라이팅**(2026-06-27 도입 → 2026-06-28 강화 → **2026-06-28 톤 완화**): `ProceduralSkyMaterial`
+  한낮 하늘 + 하늘 기반 앰비언트 + 따뜻한 태양광 + Filmic 톤맵 + 반대편 채움광 구성.
+  **2026-06-28 톤 완화**: 이전(채도 1.16·노출 1.05·블룸 `glow_intensity 0.55`/`bloom 0.12`·앰비언트
+  1.4)이 화면을 과하게 "쨍쨍"하게 띄우고 그림자를 씻어내, 자연스러운 오후 햇살로 낮췄다 —
+  하늘 `energy_multiplier 0.85`, 앰비언트 `energy 1.05`/`sky_contribution 0.55`, 노출 0.95,
+  `adjustment`(밝기 1.0·대비 1.05·**채도 1.06**), 블룸은 발광체만 번지게(`intensity 0.28`·`bloom 0.04`·
+  `hdr_threshold 1.25`). 태양광 `energy 1.0`·`shadow_opacity 0.8`·`blur 1.5`·`PARALLEL_4_SPLITS`로
+  그림자가 또렷하되 가장자리는 부드럽게 떨어진다. 채움광도 `0.34`로 약간 낮춰 음영 대비를 살렸다.
+  **접지 음영(SSAO)** 추가: 캐릭터·소품이 바닥·서로에 닿는 곳에 부드러운 그늘(`radius 0.9`·
+  `intensity 1.4`)을 줘 "그림자 쉐이딩"을 보강(forward_plus 전용, gl_compat에선 무시되나 거기선
+  실루엣 그림자가 접지를 담당). `CharacterMesh.set_sun_direction()`으로 실제 태양 진행 방향을
+  전달해 빌보드 실루엣 그림자가 태양과 같은 방향(좌하단)으로 늘어진다.
 - 캐릭터는 `glbs/` 복셀 메시, 배경/소품은 프리미티브/빌보드 + 텍스처(점진 교체 중):
   - **2026-06-27 prop 빌보드 패스**: 나무·통나무·성배마차·포탈 4종을 생성형 2D 아트로 교체.
     higgsfield `z_image` 생성 → 배경 제거(투명 PNG) → `scripts/gen/props/{tree,log,cart,portal}.png`.
@@ -170,9 +176,16 @@ Game/
     추출 단계에서 `knight_left.png`/`knight_right.png` 라벨이 뒤바뀌어 저장돼 있었다(파일 내용이
     실제 향하는 방향과 반대). 두 PNG **콘텐츠를 스왑**해 교정(코드의 방향→키 매핑은 불변).
     캡처로 `move_left`가 좌향 스프라이트를 띄우는 것을 재확인.
-    **발밑 블롭 그림자**: 빌보드는 실제 그림자를 안 드리우므로 `CharacterMesh.make_blob_shadow()`로
-    바닥에 반투명 검은 원판(unshaded, 깊이 미기록)을 깔아 접지감을 준다 — Player 루트의 자식이라
-    hop/스쿼시와 무관하게 바닥에 머문다.
+    **발밑 그림자(2026-06-28 실루엣化)**: 빌보드는 실제 라이트 그림자를 안 드리우므로 바닥에 따로
+    깐다. ① **실루엣 그림자** `CharacterMesh.make_sprite_shadow(tex, world_size, fit, hframes, vframes)` —
+    캐릭터 텍스처를 바닥에 눕혀(−90° + 태양 yaw) 반투명 검정(`modulate a=0.55`)으로 투영해 **캐릭터
+    실루엣 모양** 그대로의 그림자를 만든다. 태양 고도에 따라 길이(`len_factor`)가, 태양 방위에 따라
+    방향이 정해진다. 라이트 그림자에 의존하지 않아 데스크톱/모바일/헤드리스 모두 동일하게 그려진다.
+    주인공은 바라보는 방향(front/back/left/right)에 맞춰 그림자 텍스처도 함께 스왑한다. ② **블롭 그림자**
+    `make_blob_shadow(radius)` — 실루엣 텍스처가 없는 glb(주인공 폴백)·프리미티브용 반투명 검은 원판
+    (`a≈0.62`, unshaded·깊이 미기록). 둘 다 Player 루트의 자식이라 hop/스쿼시와 무관하게 바닥에 머문다.
+    **모든 캐릭터에 적용**: 주인공(실루엣)·동행 glb(블롭)·일반몹 스프라이트(실루엣, 프레임 동기화)·
+    Boogeyman/프리미티브 적(블롭)·성배마차(실루엣, bob과 독립)·가장자리 나무 빌보드(실루엣).
   - 적: **일반 몬스터(잡몹)는 스프라이트 4종 중 랜덤**(sprite-forge `gen/{goblin,slime,skeleton,bat}/`,
     빌보드 2x2 idle) — 잡몹마다 종류가 달라 변화를 준다. **강한 적은 `Boogeyman 01.glb`**(크고 느림, 3D 메시,
     이동 방향 회전 + 기절 흔들림). 둘 다 없으면 프리미티브 박스 폴백.
@@ -201,6 +214,18 @@ Game/
   발밑 블롭 그림자, 이동 가이드 reticle(`MoveGuide.gd`), 숲·꽃 밀도 상향. **L/R 스프라이트 반전 버그 수정**
   (`knight_left/right.png` 콘텐츠 스왑). `LogicTests`에 `water-shader-loads`·`moveguide-builds` 추가(33/33 PASS).
   계획서: `260628-mokup1-visual-upgrade/plan.md`.
+- **날씨 톤 완화 + 실루엣 그림자(2026-06-28)** — 과하게 쨍한 라이팅을 자연스러운 오후 햇살로 낮추고
+  (채도·노출·블룸·앰비언트↓, 태양광 1.0, SSAO 접지 음영 추가), **모든 캐릭터에 그림자 부여**:
+  빌보드(주인공·일반몹·마차·나무)는 `make_sprite_shadow`로 텍스처 알파를 바닥에 투영한 **실루엣 그림자**,
+  glb/프리미티브(동행·Boogeyman·폴백)는 `make_blob_shadow`. 실루엣 그림자는 라이트 그림자 비의존이라
+  모바일/헤드리스에서도 보인다. 헤드리스 31/31 PASS·`Main` exit 0 유지.
+- **BGM 제거 + 앱 이름 + FPS 끊김 완화(2026-06-28)** — ① `AudioManager.play_bgm()`을 no-op으로 만들어
+  배경음 끔(SFX는 유지). ② Android 앱 라벨을 **"Magrous Story"**로(`export_presets.cfg` `package/name`;
+  unique_name=`org.godotengine.nordic` 유지). ③ **프레임 페이싱**(`WindowFit._ready`에서 전 플랫폼
+  `Engine.max_fps=60`+vsync) + **렌더러 인지 후처리 게이팅**: `RenderingServer.get_current_rendering_method()`로
+  `forward_plus`에서만 태양 그림자·SSAO를 켜고, 폰(`gl_compatibility`)에선 끈다(거긴 directional 그림자가
+  애초에 안 그려져 순수 낭비 — 실루엣 그림자가 접지 담당, 시각 손실 없음). + **FX 리소스 캐싱**:
+  처치 폭발·익사 첨벙 이펙트의 Mesh/Material을 `_build_fx_resources()`에서 1회 생성·재사용(전투 중 할당·셰이더 스파이크 제거).
 
 **여전히 범위 밖 / 남은 과제:**
 - 에셋 주의: `Game/scripts/glbs/`의 `*_N.png`(개당 ~100~200B, 약 2232개)는 **glTF가 추출한 머티리얼 팔레트 텍스처**로,

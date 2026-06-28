@@ -12,6 +12,7 @@ var _model: Node3D           # glb 모드일 때 pivot(=_visual). 이동 방향 
 var _anim: AnimationPlayer   # glb 모드일 때만
 var _mesh: MeshInstance3D    # 프리미티브 모드일 때만
 var _sprite: Sprite3D        # sprite-forge 생성 시트가 있을 때만
+var _shadow_sprite: Sprite3D # 스프라이트 모드의 바닥 실루엣 그림자(프레임 동기화 대상)
 var _anim_t: float = 0.0
 var _cell: Vector2i
 var _target_pos: Vector3
@@ -66,6 +67,7 @@ func _build_glb() -> bool:
 	if _anim != null:
 		CharacterMesh.play_loop(_anim, ["Walk01", "Chase01", "Run01", "Idle"])
 	add_child(_model)
+	add_child(CharacterMesh.make_blob_shadow(0.55))  # 큰 적: 둥근 blob 접지 그림자(glb는 directional 그림자도 받음).
 	return true
 
 func _build_sprite(is_strong: bool) -> bool:
@@ -92,6 +94,11 @@ func _build_sprite(is_strong: bool) -> bool:
 	_sprite.position = Vector3(0, 0.62, 0)
 	add_child(_sprite)
 	_visual = _sprite
+	# 같은 시트로 바닥 실루엣 그림자(현재 프레임을 _process에서 동기화).
+	var sprite_h: float = 1.5 if is_strong else 1.2
+	_shadow_sprite = CharacterMesh.make_sprite_shadow(tex, sprite_h, "height", GEN_COLS, GEN_ROWS)
+	if _shadow_sprite != null:
+		add_child(_shadow_sprite)
 	return true
 
 func _build_primitive(is_strong: bool) -> void:
@@ -106,6 +113,7 @@ func _build_primitive(is_strong: bool) -> void:
 	_mesh.material_override = mat
 	add_child(_mesh)
 	_visual = _mesh
+	add_child(CharacterMesh.make_blob_shadow(0.5 if is_strong else 0.38))  # 프리미티브 폴백 접지 그림자.
 
 	var eye_offset: float = 0.23 if is_strong else 0.15
 	var eye_y: float = 0.16 if is_strong else 0.1
@@ -138,6 +146,8 @@ func _process(delta: float) -> void:
 	if _sprite != null:
 		_anim_t += delta
 		_sprite.frame = int(_anim_t * 5.0) % (GEN_COLS * GEN_ROWS)
+		if _shadow_sprite != null:
+			_shadow_sprite.frame = _sprite.frame  # 그림자 실루엣도 같은 프레임.
 
 	if stun > 0.0:
 		stun -= delta

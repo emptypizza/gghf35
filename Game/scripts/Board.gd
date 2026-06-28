@@ -392,6 +392,10 @@ func _make_tree(cx: int, cz: int, h: int) -> void:
 	var sprite := CharacterMesh.build_billboard("res://scripts/gen/props/tree.png", 1.8)
 	if sprite != null:
 		root.add_child(sprite)
+		# 나무 실루엣 그림자(바닥에 투영). 정적이라 1회 생성.
+		var shadow := CharacterMesh.make_sprite_shadow(sprite.texture, 1.8)
+		if shadow != null:
+			root.add_child(shadow)
 		return
 
 	var trunk := MeshInstance3D.new()

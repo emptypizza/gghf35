@@ -21,6 +21,13 @@ var _enemy_speed_mul := 1.0
 var _spawn_timer := 0.0
 var _hud: Hud
 var _camera: Camera3D
+
+# FX용 캐시 리소스(끊김 완화): 적 처치/익사 이펙트가 매번 Mesh/Material을 새로 만들면
+# 전투가 격해질 때 할당·셰이더 변형 컴파일이 몰려 프레임이 튄다. 1회 만들어 재사용한다.
+# (폭발 플래시의 발광 머티리얼만 트윈 애니메이션 때문에 인스턴스별로 둔다.)
+var _flash_mesh: SphereMesh
+var _shard_mesh: BoxMesh        # 표면 0에 발광 파편 머티리얼이 박힌 공유 메시
+var _splash_drop_mesh: SphereMesh  # 표면 0에 물방울 머티리얼이 박힌 공유 메시
 const CAMERA_OFFSET := Vector3(0, 12, -8.5)
 const CAMERA_LOOK_AHEAD := 8.5  # Look ahead on +z so portrait framing keeps action lower.
 
@@ -31,6 +38,7 @@ func _ready() -> void:
 	AudioManager.play_bgm("gameplay")
 	_setup_input()
 	_build_environment()
+	_build_fx_resources()
 	_build_board()
 	_spawn_logs()
 
@@ -88,6 +96,7 @@ func _spawn_companions() -> void:
 		pivot.rotation.y = PI  # 전진(+z)을 바라보게
 		if built.get("anim") != null:
 			CharacterMesh.play_loop(built["anim"], ["Walk01", "Idle01", "Idle"])
+		pivot.add_child(CharacterMesh.make_blob_shadow(0.36))  # 동료 접지 그림자(glb는 directional 그림자도 받음).
 		_grail.add_child(pivot)
 		_companions.append(pivot)
 
@@ -119,51 +128,72 @@ func _apply_stage_config() -> void:
 	_enemy_speed_mul = float(cfg.get("enemy_speed_mul", _enemy_speed_mul))
 
 func _build_environment() -> void:
-	# 따뜻한 한낮 하늘 + 부드러운 앰비언트 (mokup1.png의 러시·밝은 무드).
+	# 부드러운 오후 햇살: 직사광은 살짝 누그러뜨리고, 그림자/접지 음영(SSAO)으로 형태를 잡는다.
+	# 이전엔 채도·노출·블룸·앰비언트가 모두 높아 "쨍쨍"하게 떴고 그림자가 씻겨 나갔다.
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.32, 0.62, 0.92)
-	sky_mat.sky_horizon_color = Color(0.78, 0.88, 0.95)
-	sky_mat.ground_horizon_color = Color(0.70, 0.82, 0.72)
-	sky_mat.ground_bottom_color = Color(0.45, 0.62, 0.42)
+	sky_mat.sky_top_color = Color(0.30, 0.56, 0.86)
+	sky_mat.sky_horizon_color = Color(0.74, 0.84, 0.92)
+	sky_mat.ground_horizon_color = Color(0.68, 0.78, 0.70)
+	sky_mat.ground_bottom_color = Color(0.44, 0.60, 0.42)
+	sky_mat.energy_multiplier = 0.85  # 하늘 자체 밝기↓ → 화면이 덜 쨍하게.
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.65
-	env.ambient_light_energy = 1.4  # 그늘면이 검게 죽지 않게(동료 glb 포함) 채움 밝기 상향
-	# 따뜻한 톤맵 + 채도·밝기 보정 + 강한 블룸으로 mokup의 채도 높은 러시 톤과 발광 강조.
+	env.ambient_light_sky_contribution = 0.55  # 채움 비중↓ → 그림자가 형태로 읽히게.
+	env.ambient_light_energy = 1.05  # 그늘면은 살리되 과하게 들어올리지 않는다.
+	# 톤맵/색보정: 채도·노출·밝기를 자연스러운 수준으로 낮춤(쨍한 느낌 제거).
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.05
+	env.tonemap_exposure = 0.95
 	env.adjustment_enabled = true
-	env.adjustment_brightness = 1.03
-	env.adjustment_contrast = 1.06
-	env.adjustment_saturation = 1.16  # mokup의 쨍한 채도
+	env.adjustment_brightness = 1.0
+	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 1.06
+	# 블룸: 발광체(성배·포탈·FX)만 은은히 번지게. 일반 밝은 면은 더 이상 안 탄다.
 	env.glow_enabled = true
-	env.glow_intensity = 0.55
-	env.glow_strength = 1.1
-	env.glow_bloom = 0.12
-	env.glow_hdr_threshold = 1.0
+	env.glow_intensity = 0.28
+	env.glow_strength = 0.9
+	env.glow_bloom = 0.04
+	env.glow_hdr_threshold = 1.25
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	# forward_plus(데스크톱)에서만 무거운 후처리를 켠다. 모바일 gl_compatibility(폰)에선
+	# directional 그림자가 아예 안 그려지고 SSAO도 미지원이라, 켜봐야 GPU/CPU 낭비만 된다.
+	# → 폰에선 끄고(끊김 완화), 접지는 실루엣 그림자가 담당. 시각 손실 없음.
+	var heavy_fx_ok := RenderingServer.get_current_rendering_method() == "forward_plus"
+
+	# 접지 음영(SSAO): 캐릭터/소품이 바닥·서로에 닿는 곳에 부드러운 그늘 → "그림자 쉐이딩"(forward_plus 전용).
+	env.ssao_enabled = heavy_fx_ok
+	env.ssao_radius = 0.9
+	env.ssao_intensity = 1.4
+	env.ssao_power = 1.6
+	env.ssao_detail = 0.4
 	we.environment = env
 	add_child(we)
 
-	# 주광(따뜻한 한낮 태양) — 그림자는 너무 진하지 않게.
+	# 주광(따뜻한 오후 태양). 직사광을 낮추고 그림자를 또렷하게(부드러운 가장자리).
 	var sun := DirectionalLight3D.new()
-	sun.shadow_enabled = true
-	sun.light_energy = 1.35
-	sun.light_color = Color(1.0, 0.95, 0.83)
-	sun.shadow_opacity = 0.72  # mokup의 부드러운 접지 그림자
-	sun.shadow_blur = 1.4
+	# 모바일에선 그림자 맵 렌더 자체를 끈다(gl_compat은 directional 그림자를 안 그리므로 순수 낭비).
+	sun.shadow_enabled = heavy_fx_ok
+	sun.light_energy = 1.0
+	sun.light_color = Color(1.0, 0.96, 0.86)
+	sun.shadow_opacity = 0.8  # 앰비언트를 낮췄으므로 그림자가 또렷하게 떨어진다.
+	sun.shadow_blur = 1.5     # 가장자리는 부드럽게(한낮 직사광의 딱딱함 제거).
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 60.0
+	sun.shadow_normal_bias = 1.5
 	sun.rotation_degrees = Vector3(-52, -40, 0)
 	add_child(sun)
+
+	# 빌보드 실루엣 그림자가 태양과 같은 방향으로 늘어지도록 실제 태양 진행 방향을 전달.
+	CharacterMesh.set_sun_direction(sun.transform.basis * Vector3(0, 0, -1))
 
 	# 채움광(반대편, 그림자 없음, 약간 차가운 하늘색) — 캐릭터/동료 glb의 그늘면을 살려준다.
 	var fill := DirectionalLight3D.new()
 	fill.shadow_enabled = false
-	fill.light_energy = 0.42
+	fill.light_energy = 0.34  # 채움도 약간↓ → 음영 대비가 살아난다.
 	fill.light_color = Color(0.80, 0.88, 1.0)
 	fill.rotation_degrees = Vector3(-32, 142, 0)
 	add_child(fill)
@@ -299,13 +329,35 @@ func _process(delta: float) -> void:
 				# 성배 무적 중 — 공짜 처치/FX 대신 적을 튕겨낸다(무적 끝나면 재충돌).
 				e.knockback(e.position - _grail.position)
 
+# FX 메시/머티리얼을 1회 만들어 캐시(전투 중 할당·셰이더 컴파일 스파이크 제거).
+func _build_fx_resources() -> void:
+	_flash_mesh = SphereMesh.new()
+	_flash_mesh.radius = 0.25
+	_flash_mesh.height = 0.5
+
+	_shard_mesh = BoxMesh.new()
+	_shard_mesh.size = Vector3(0.12, 0.12, 0.12)
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(1.0, 0.7, 0.25)
+	smat.emission_enabled = true
+	smat.emission = Color(1.0, 0.5, 0.12)
+	smat.emission_energy_multiplier = 1.4
+	_shard_mesh.surface_set_material(0, smat)
+
+	_splash_drop_mesh = SphereMesh.new()
+	_splash_drop_mesh.radius = 0.07
+	_splash_drop_mesh.height = 0.14
+	var dmat := StandardMaterial3D.new()
+	dmat.albedo_color = Color(0.45, 0.75, 1.0)
+	dmat.emission_enabled = true
+	dmat.emission = Color(0.3, 0.6, 1.0)
+	dmat.emission_energy_multiplier = 0.8
+	_splash_drop_mesh.surface_set_material(0, dmat)
+
 func _spawn_death_fx(pos: Vector3) -> void:
-	# 폭발 플래시: 발광 구가 순간 커지며 사라진다.
+	# 폭발 플래시: 발광 구가 순간 커지며 사라진다. 메시는 공유, 머티리얼만 트윈용으로 인스턴스별.
 	var flash := MeshInstance3D.new()
-	var sphere := SphereMesh.new()
-	sphere.radius = 0.25
-	sphere.height = 0.5
-	flash.mesh = sphere
+	flash.mesh = _flash_mesh
 	var fm := StandardMaterial3D.new()
 	fm.albedo_color = Color(1.0, 0.82, 0.35)
 	fm.emission_enabled = true
@@ -319,22 +371,14 @@ func _spawn_death_fx(pos: Vector3) -> void:
 	tw.parallel().tween_property(fm, "emission_energy_multiplier", 0.0, 0.2)
 	tw.tween_callback(flash.queue_free)
 
-	# 발광 파편 버스트.
+	# 발광 파편 버스트(공유 메시·머티리얼 재사용).
 	var fx := CPUParticles3D.new()
 	fx.emitting = true
 	fx.one_shot = true
 	fx.amount = 14
 	fx.lifetime = 0.45
 	fx.position = pos + Vector3(0, 0.3, 0)
-	var shard := BoxMesh.new()
-	shard.size = Vector3(0.12, 0.12, 0.12)
-	var smat := StandardMaterial3D.new()
-	smat.albedo_color = Color(1.0, 0.7, 0.25)
-	smat.emission_enabled = true
-	smat.emission = Color(1.0, 0.5, 0.12)
-	smat.emission_energy_multiplier = 1.4
-	shard.surface_set_material(0, smat)
-	fx.mesh = shard
+	fx.mesh = _shard_mesh
 	fx.spread = 60.0
 	fx.initial_velocity_min = 2.5
 	fx.initial_velocity_max = 4.5
@@ -397,16 +441,7 @@ func _spawn_splash_fx(pos: Vector3) -> void:
 	fx.amount = 16
 	fx.lifetime = 0.5
 	fx.position = pos + Vector3(0, 0.1, 0)
-	var drop := SphereMesh.new()
-	drop.radius = 0.07
-	drop.height = 0.14
-	fx.mesh = drop
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.45, 0.75, 1.0)
-	mat.emission_enabled = true
-	mat.emission = Color(0.3, 0.6, 1.0)
-	mat.emission_energy_multiplier = 0.8
-	fx.mesh.surface_set_material(0, mat)
+	fx.mesh = _splash_drop_mesh  # 공유 메시·머티리얼 재사용.
 	fx.spread = 55.0
 	fx.initial_velocity_min = 2.5
 	fx.initial_velocity_max = 4.5
