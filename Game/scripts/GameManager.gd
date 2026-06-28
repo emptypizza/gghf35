@@ -6,7 +6,8 @@ var _state := State.PLAYING
 var _grail: Grail
 var _player: Player
 var _enemies: Array[Enemy] = []
-var _companions: Array[Node3D] = []
+# 호위 NPC: 영웅 인덱스 → 마차에 붙은 동행 pivot. 시작 시 비어 있고, HUD 영웅 카드로 소환/해제한다.
+var _escorts: Dictionary = {}
 var _board: Board
 var _logs: Array[Log] = []
 var _coins: int = 0
@@ -48,6 +49,7 @@ func _ready() -> void:
 	_hud.retry_pressed.connect(_restart)
 	_hud.menu_pressed.connect(func() -> void: get_tree().change_scene_to_file("res://StageSelect.tscn"))
 	_hud.hero_selected.connect(_on_hero_selected)
+	_hud.hero_summon_toggled.connect(_toggle_escort)
 
 	_spawn_actors()
 
@@ -66,41 +68,113 @@ func _spawn_actors() -> void:
 	add_child(guide)
 	guide.attach(_player)
 
-	_spawn_companions()
+	# 시작할 때 마차 주변 호위는 아무도 없다. 플레이어가 HUD 영웅 카드를 눌러 직접 소환한다.
+	_escorts.clear()
+	_hud.set_summoned({})
 
 	_hud.set_health(_grail.hp, _grail.max_hp)  # 초기값
 
-const CROW_GLB := "res://scripts/glbs/Crow.glb"
+# 호위 NPC가 마차에 붙는 위치(영웅 인덱스별 고정 슬롯: 좌 / 우 / 뒤).
+const ESCORT_SLOTS := {
+	0: Vector3(-1.15, 0.0, -0.25),
+	1: Vector3(1.15, 0.0, -0.25),
+	2: Vector3(0.0, 0.0, -1.35),
+}
 
-func _spawn_companions() -> void:
-	# 마차(Grail)를 호위하며 함께 전진하는 동행(코스메틱). 마차에 붙여 위치를 따라가게 한다.
-	# 비선택 영웅 2명(Healer/Wizard) + Crow → 일반 몬스터를 고블린 스프라이트로 되돌려도
-	# 5개 glb(플레이어=Warrior, 강한 적=Boogeyman, 동행=Healer/Wizard/Crow)가 모두 화면에 보인다.
-	_companions.clear()
-	var escorts: Array[String] = []
-	var heroes := HeroRoster.all()
-	var active := HeroRoster.active_index()
-	for i in heroes.size():
-		if i != active:
-			escorts.append(heroes[i].glb)
-	escorts.append(CROW_GLB)  # 까마귀 동행(마차 뒤)
-	var offsets := [Vector3(-1.15, 0.0, -0.25), Vector3(1.15, 0.0, -0.25), Vector3(0.0, 0.0, -1.35)]
-	for j in escorts.size():
-		if j >= offsets.size():
-			break
-		var built := CharacterMesh.build(escorts[j], 1.15, ["Idle", "Idle01"])
-		if built.is_empty():
-			continue
-		var pivot: Node3D = built["pivot"]
-		pivot.position = offsets[j]
-		pivot.rotation.y = PI  # 전진(+z)을 바라보게
-		if built.get("anim") != null:
-			CharacterMesh.play_loop(built["anim"], ["Walk01", "Idle01", "Idle"])
-		pivot.add_child(CharacterMesh.make_blob_shadow(0.36))  # 동료 접지 그림자(glb는 directional 그림자도 받음).
-		_grail.add_child(pivot)
-		_companions.append(pivot)
+# 영웅 카드 탭 → 그 영웅의 호위 NPC 소환/해제 토글. 이미 있으면 거두고, 없으면 불러낸다.
+func _toggle_escort(index: int) -> void:
+	if _escorts.has(index) and is_instance_valid(_escorts[index]):
+		_dismiss_escort(index)
+	else:
+		_summon_escort(index)
+	if is_instance_valid(_hud):
+		_hud.set_summoned(_summoned_set())
 
-# 영웅 카드 탭 → 활성 영웅 라이브 교체. 플레이어 메시·동행을 다시 만들고 HUD 하이라이트를 옮긴다.
+# 영웅 index의 호위 NPC를 마차 옆 슬롯에 불러낸다(코스메틱 동행). 솟아오르는 소환 연출 포함.
+func _summon_escort(index: int) -> void:
+	if not is_instance_valid(_grail):
+		return
+	if _escorts.has(index) and is_instance_valid(_escorts[index]):
+		return
+	var hero := HeroRoster.hero_at(index)
+	var built := CharacterMesh.build(hero.glb, 1.15, ["Idle", "Idle01"])
+	if built.is_empty():
+		return
+	var pivot: Node3D = built["pivot"]
+	var slot: Vector3 = ESCORT_SLOTS.get(index, Vector3(0.0, 0.0, -1.35))
+	pivot.position = slot
+	pivot.rotation.y = PI  # 전진(+z)을 바라보게
+	if built.get("anim") != null:
+		CharacterMesh.play_loop(built["anim"], ["Walk01", "Idle01", "Idle"])
+	pivot.add_child(CharacterMesh.make_blob_shadow(0.36))  # 동행 접지 그림자
+	_grail.add_child(pivot)
+	_escorts[index] = pivot
+
+	# 소환 손맛: 0에서 솟아오르는 스케일-인 + 영웅색 발광 플래시 + 상승 반짝임 + 사운드.
+	var base_scale: Vector3 = pivot.scale
+	pivot.scale = Vector3.ZERO
+	var stw := create_tween()
+	stw.tween_property(pivot, "scale", base_scale, 0.42).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_play_summon_fx(_grail, slot, hero.color)
+	AudioManager.sfx("power_up")
+
+# 호위 NPC를 거둔다(축소되며 사라짐).
+func _dismiss_escort(index: int) -> void:
+	if not _escorts.has(index):
+		return
+	var pivot = _escorts[index]
+	_escorts.erase(index)
+	if not is_instance_valid(pivot):
+		return
+	AudioManager.sfx("button")
+	var tw := create_tween()
+	tw.tween_property(pivot, "scale", Vector3.ZERO, 0.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_callback(pivot.queue_free)
+
+# 현재 살아있는 호위 인덱스 집합(HUD 카드 하이라이트 동기화용).
+func _summoned_set() -> Dictionary:
+	var s := {}
+	for k in _escorts.keys():
+		if is_instance_valid(_escorts[k]):
+			s[k] = true
+	return s
+
+# 소환 연출: 영웅색 발광 구가 부풀어 사라지고, 색 반짝임이 위로 솟는다(마차 로컬 좌표 기준).
+func _play_summon_fx(parent: Node3D, local_pos: Vector3, tint: Color) -> void:
+	var flash := MeshInstance3D.new()
+	flash.mesh = _flash_mesh
+	var fm := StandardMaterial3D.new()
+	fm.albedo_color = tint.lightened(0.35)
+	fm.emission_enabled = true
+	fm.emission = tint
+	fm.emission_energy_multiplier = 3.0
+	flash.material_override = fm
+	flash.position = local_pos + Vector3(0, 0.5, 0)
+	flash.scale = Vector3.ONE * 0.2
+	parent.add_child(flash)
+	var tw := create_tween()
+	tw.tween_property(flash, "scale", Vector3.ONE * 2.2, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(fm, "emission_energy_multiplier", 0.0, 0.3)
+	tw.tween_callback(flash.queue_free)
+
+	var fx := CPUParticles3D.new()
+	fx.emitting = true
+	fx.one_shot = true
+	fx.amount = 18
+	fx.lifetime = 0.6
+	fx.position = local_pos + Vector3(0, 0.2, 0)
+	fx.mesh = _shard_mesh
+	fx.direction = Vector3(0, 1, 0)
+	fx.spread = 22.0
+	fx.initial_velocity_min = 2.0
+	fx.initial_velocity_max = 3.6
+	fx.gravity = Vector3(0, -4.0, 0)
+	parent.add_child(fx)
+	get_tree().create_timer(1.0).timeout.connect(func() -> void:
+		if is_instance_valid(fx):
+			fx.queue_free())
+
+# 영웅 편성 오버레이의 "선택" → 플레이어가 조작하는 활성 영웅 교체(메시 재빌드).
 func _on_hero_selected(index: int) -> void:
 	if index == HeroRoster.active_index():
 		return
@@ -108,16 +182,7 @@ func _on_hero_selected(index: int) -> void:
 	AudioManager.sfx("power_up")
 	if is_instance_valid(_player):
 		_player.rebuild_visual()
-	_respawn_companions()
 	_hud.refresh_hero_cards()
-
-func _respawn_companions() -> void:
-	for c in _companions:
-		if is_instance_valid(c):
-			c.queue_free()
-	_companions.clear()
-	if is_instance_valid(_grail):
-		_spawn_companions()
 
 func _apply_stage_config() -> void:
 	# 선택된 스테이지의 난이도를 스폰 파라미터에 반영(보드는 동일, 적 압박만 달라진다).

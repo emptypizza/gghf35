@@ -34,7 +34,7 @@ created: 2026-06-14
 - **클리어**: 성배마차가 끝 행의 **빛나는 포탈**에 도달.
 - **게임오버**: 성배 HP 0.
 - **스코어** = 마차가 전진한 행 수, **BEST** 세션 최고, **코인** = 적 처치 누적.
-- 영웅 로스터: **라비 / 소희 / 아론**(목업 단계는 카드 UI + 선택 하이라이트까지).
+- 영웅 로스터: **라비 / 소희 / 아론**. **게임 시작 시 마차 주변 호위는 아무도 없고**, 하단 HUD 영웅 카드를 탭하면 해당 영웅이 **호위 NPC로 소환**된다(다시 탭=거둠). 플레이어가 조작하는 활성 영웅 교체는 편집 오버레이의 "선택"이 담당.
 - 스테이지 1개. 실시간 진행(입력 대기 없음).
 
 ## 2. 그리드 / 좌표
@@ -100,7 +100,7 @@ Game/
     MenuUI.gd            # (신규) Title/StageSelect 공용 스타일 헬퍼(라운드 패널/아웃라인 텍스트/그라데이션 배경)
     TitleScreen.gd       # 타이틀(게임명 + START → StageSelect + 사운드 토글). 로비 BGM, MenuUI 톤
     StageSelect.gd       # 스테이지 카드 N장(SaveManager 해금 상태로 잠금/해제) → StageState.select() 후 Main.tscn
-    GameManager.gd       # 상태(Playing/Win/Lose), 스테이지 난이도 적용, 적/통나무 스폰, 물 판정, HP/스코어/코인, 영웅 라이브 교체, 사운드·세이브 훅, 재시작
+    GameManager.gd       # 상태(Playing/Win/Lose), 스테이지 난이도 적용, 적/통나무 스폰, 물 판정, HP/스코어/코인, 호위 NPC 소환/해제(_toggle_escort/_summon_escort/_dismiss_escort), 활성 영웅 교체(편집), 사운드·세이브 훅, 재시작
     GridUtil.gd          # 그리드↔월드 변환, 경계
     LaneConfig.gd        # (신규) 레인 타입(잔디/강/길) 결정론 배치, 다리/익사/통나무 파라미터
     Board.gd             # (신규) 레인 타일(머티리얼별 MultiMesh 배칭, 잔디/흙길=솟은·함몰 박스, 강=흐르는 물 셰이더) + 다리 + 가장자리 소품(나무/덤불/바위/그루터기/상자/배럴/통나무더미) + 꽃 + 랜드마크(집/대장간/상점/울타리) + 계단·블록·파티클 포탈
@@ -109,10 +109,10 @@ Game/
     Log.gd               # (신규) 강 통나무 드리프트 플랫폼(래핑), 탑승 판정, 물 위 bob 시각 피드백
     HeroRoster.gd        # (신규) 영웅 데이터(라비→Warrior / 소희→Healer / 아론→Wizard) + portrait_path·badge_color·role_icon. 활성영웅·레벨은 SaveManager 영속, 라이브 교체 가능
     CharacterMesh.gd     # (신규) glbs/ 복셀 캐릭터를 타일 기준으로 정규화(고정 스케일+Idle 루프), pivot 래핑 로더
-    Grail.gd             # 연속 전진, HP, 무적, Win/Death 신호 — 비주얼은 성배마차(몸체+캐노피+바퀴+발광 성배) + 호위 동행 3명
+    Grail.gd             # 연속 전진, HP, 무적, Win/Death 신호 — 비주얼은 성배마차(몸체+캐노피+바퀴+발광 성배)만. 호위 동행은 Grail이 만들지 않고, GameManager가 카드 소환 시 마차에 attach(상시 동행 아님)
     Player.gd            # 4방향 grid hop(키 입력 트리거), 넉백 충돌, 통나무 탑승(ride)/익사 복귀(splash_reset). 메시=흰머리 기사 4방향 빌보드 스프라이트(gen/hero/, 방향별 텍스처 스왑), 없으면 영웅 glb(pivot) 폴백. rebuild_visual()로 라이브 교체
     Enemy.gd             # 연속 직각 그리드 추적(스테이지 속도배수), 충돌 판정(1칸 넉백). 메시=일반몹→스프라이트 4종 랜덤 / 강한적→Boogeyman glb, 폴백=프리미티브
-    Hud.gd               # 목업 HUD: 상단(Guardian/HP바/스코어/BEST/코인) + 하단 영웅카드(포트레이트·역할아이콘, 탭=라이브 교체) + 편집(코인 레벨업) + 스와이프/드래그. OS 이모지→노드 아이콘(Polygon2D 검/하트/지팡이, 드로운 금화)
+    Hud.gd               # 목업 HUD: 상단(Guardian/HP바/스코어/BEST/코인) + 하단 영웅카드(포트레이트·역할아이콘, 탭=호위 NPC 소환/해제, 카드에 소환/호위 중 표식 → hero_summon_toggled) + 편집(코인 레벨업 + "선택"=활성 영웅 교체 hero_selected) + 스와이프/드래그. OS 이모지→노드 아이콘(Polygon2D 검/하트/지팡이, 드로운 금화)
     WindowFit.gd         # autoload: 데스크톱 창을 9:16으로 리사이즈(모바일/헤드리스 비활성)
     LogicTests.gd        # GridUtil + LaneConfig + Log/강 + 적·기사 스프라이트 + 물셰이더/MoveGuide + 로스터/보드해시/HUD카드 헤드리스 셀프테스트, Tests.tscn으로 실행(33/33 PASS)
 ```
@@ -161,7 +161,7 @@ Game/
   - 포탈(골): 끝 행 중앙에 돌기둥 2 + 상인방 + **발광 파란 코어(맥동)** + 회전 발광 링.
   - 성배마차: 판자 짐칸(바닥+측면+앞뒤보드) + 화물 상자 + 천막(후프 살 3) + 바퀴 4(타이어+허브+살, 굴림) + 받침 위 발광 금색 성배(맥동) + 위아래 bob.
   - 포탈(골): 석재 단상+계단 + 블록 4단 기둥 + 상인방 + 발광 코어/회전 링 + 상승 푸른 입자 + 양옆 바위 장식.
-    **호위 동행 3명**(비선택 영웅 Healer/Wizard glb + Crow glb)이 마차 좌·우·뒤에 붙어 함께 전진(코스메틱, Idle 애니).
+    **호위 동행 NPC(소환식, 2026-06-29 변경)**: 게임 시작 시 마차 주변엔 **아무도 없다**. 하단 HUD 영웅 카드(라비/소희/아론)를 탭하면 그 영웅 glb가 마차 옆 고정 슬롯(좌/우/뒤, `ESCORT_SLOTS`)에 소환되어 함께 전진한다(코스메틱, Idle/Walk 애니, 발밑 블롭 그림자). **소환 연출**: 0에서 솟는 스케일-인(TRANS_BACK 오버슈트) + 영웅색 발광 플래시 + 상승 반짝임 파티클 + `power_up` 사운드. 카드를 다시 탭하면 축소되며 거둔다. `GameManager._toggle_escort`/`_summon_escort`/`_dismiss_escort`가 처리하고, `_escorts` dict로 추적해 HUD 카드 하이라이트(소환/호위 중)와 동기화한다. (이전: 비선택 영웅 2명 + Crow 자동 상시 동행 → 시작 시 비고 카드 소환식으로 교체.)
   - 통나무: x축으로 눕힌 갈색 원기둥(+밝은 결 스트라이프), 강 레인을 따라 드리프트.
   - 용사: **흰머리 기사 4방향 빌보드 스프라이트**(레퍼런스 아트의 파란 망토·검 치비 기사) —
     `gen/hero/knight_{front,back,left,right}.png`를 `CharacterMesh.build_billboard(front, 1.6)`로

@@ -10,10 +10,12 @@ extends CanvasLayer
 signal hop_requested(dir: Vector2i)
 signal retry_pressed
 signal menu_pressed
-signal hero_selected(index: int)   # 영웅 카드 탭 → 활성 영웅 라이브 교체 요청
+signal hero_selected(index: int)        # 편집 오버레이 "선택" → 활성(조작) 영웅 교체
+signal hero_summon_toggled(index: int)  # 하단 영웅 카드 탭 → 호위 NPC 소환/해제 토글
 
 var _hero_bar: Control
 var _edit_panel: Panel
+var _summoned: Dictionary = {}   # 현재 소환된 호위 영웅 인덱스 집합(카드 하이라이트용)
 
 var _hp_bar: ProgressBar
 var _score_label: Label
@@ -241,11 +243,16 @@ func _populate_hero_cards() -> void:
 	var gap := 24.0
 	var total := card_w * heroes.size() + gap * (heroes.size() - 1)
 	var start_x := (1080.0 - total) * 0.5
-	var active := HeroRoster.active_index()
 	for i in heroes.size():
-		_make_hero_card(_hero_bar, heroes[i], i, start_x + float(i) * (card_w + gap), card_w, i == active)
+		_make_hero_card(_hero_bar, heroes[i], i, start_x + float(i) * (card_w + gap), card_w, _summoned.has(i))
 
 func refresh_hero_cards() -> void:
+	if _hero_bar != null:
+		_populate_hero_cards()
+
+# GameManager가 호위 소환 상태를 알려주면 카드 하이라이트(소환중/소환)를 갱신한다.
+func set_summoned(summoned: Dictionary) -> void:
+	_summoned = summoned.duplicate()
 	if _hero_bar != null:
 		_populate_hero_cards()
 
@@ -321,14 +328,23 @@ func _make_hero_card(parent: Control, hero, index: int, x: float, w: float, sele
 	lv_num.add_theme_constant_override("outline_size", 0)
 	lv.add_child(lv_num)
 
-	if selected:
-		var check := _label("✓", 36, Color(0.20, 0.70, 0.30))
-		check.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		check.position = Vector2(10, 4)
-		check.add_theme_constant_override("outline_size", 0)
-		card.add_child(check)
+	# 좌상단 소환 상태 표식: 소환됨이면 초록 ✓, 아니면 회색 ＋(탭하면 소환).
+	var marker_col := Color(0.20, 0.70, 0.30) if selected else Color(0.52, 0.48, 0.42)
+	var marker := _label("✓" if selected else "＋", 34, marker_col)
+	marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	marker.position = Vector2(10, 2)
+	marker.add_theme_constant_override("outline_size", 0)
+	card.add_child(marker)
+	var status := _label("호위 중" if selected else "탭하여 소환", 22, marker_col)
+	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status.position = Vector2(0, 170)
+	status.custom_minimum_size = Vector2(w, 28)
+	status.size = Vector2(w, 28)
+	status.add_theme_constant_override("outline_size", 0)
+	card.add_child(status)
 
-	# 카드 전체를 덮는 투명 탭 버튼 → 활성 영웅 교체 요청.
+	# 카드 전체를 덮는 투명 탭 버튼 → 호위 NPC 소환/해제 토글.
 	var tap := Button.new()
 	tap.set_meta("hero_card", true)
 	tap.flat = true
@@ -338,7 +354,7 @@ func _make_hero_card(parent: Control, hero, index: int, x: float, w: float, sele
 	tap.size = Vector2(w, 200)
 	tap.pressed.connect(func() -> void:
 		AudioManager.sfx("button")
-		hero_selected.emit(index))
+		hero_summon_toggled.emit(index))
 	parent.add_child(tap)
 
 # ── 영웅 편성/레벨업 오버레이 (편집) ───────────────────────────
