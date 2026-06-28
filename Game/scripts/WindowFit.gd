@@ -9,6 +9,12 @@ const MAX_USABLE_WIDTH_RATIO := 0.95
 const ASPECT_RATIO := float(DESIGN_WIDTH) / float(DESIGN_HEIGHT)
 
 func _ready() -> void:
+	# 프레임 페이싱(끊김 완화): vsync로 리프레시에 맞춰 그리고 60fps로 상한을 둬
+	# 프레임 타임을 일정하게 유지한다(모바일 발열 스로틀로 인한 끊김도 줄인다). 전 플랫폼 적용.
+	Engine.max_fps = 60
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+
 	if DisplayServer.get_name() == "headless" or OS.has_feature("mobile"):
 		return
 

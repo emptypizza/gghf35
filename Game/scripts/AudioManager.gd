@@ -75,16 +75,10 @@ func _refresh_volume() -> void:
 		_bgm_player.volume_db = -80.0 if _muted else _bgm_volume_db
 
 # ── BGM ────────────────────────────────────────────────────────
-func play_bgm(name: String) -> void:
-	if _current_bgm == name and _bgm_player.playing:
-		return
-	var stream := _load(BGM.get(name, ""))
-	if stream == null:
-		return
-	_current_bgm = name
-	_bgm_player.stream = stream
-	_bgm_player.volume_db = -80.0 if _muted else _bgm_volume_db
-	_bgm_player.play()
+# BGM은 비활성화됨(SFX만 사용). 호출부(Title/StageSelect/게임)는 그대로 두고
+# 여기서 no-op 처리해 어떤 화면에서도 배경음이 깔리지 않게 한다.
+func play_bgm(_name: String) -> void:
+	return
 
 func stop_bgm() -> void:
 	_current_bgm = ""
