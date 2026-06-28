@@ -2,8 +2,8 @@ class_name Hud
 extends CanvasLayer
 
 # mokup1.png 기반 목업 HUD.
-# 상단: Guardian/HP·XP바/레벨 | 스코어 + BEST | 코인 + 일시정지
-# 하단: 영웅 카드 3장(라비/소희/아론) + 편집, "DRAG TO MOVE" 힌트
+# 상단: Doto/HP·XP바/레벨 | 스코어 + BEST | 코인 + 일시정지
+# 하단: 영웅 카드 3장(W/S/D) + 편집, "DRAG TO MOVE" 힌트
 # 입력: Crossy Road식 스와이프/탭(드래그). 데스크톱은 WASD/방향키.
 # 좌표계: 프로젝트 뷰포트 1080x1920(stretch=canvas_items) 기준.
 
@@ -139,7 +139,7 @@ func _build_top_bar() -> void:
 	lv.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	lv_badge.add_child(lv)
 
-	var title := _label("Guardian, HQ", 34, Color(0.96, 0.98, 0.92))
+	var title := _label("Doto, HQ", 34, Color(0.96, 0.98, 0.92))
 	title.position = Vector2(128, 22)
 	left.add_child(title)
 

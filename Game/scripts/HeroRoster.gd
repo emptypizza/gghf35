@@ -25,11 +25,11 @@ class Hero:
 # 불변 정의(레벨은 세이브에서 주입). 인덱스 = 카드 순서.
 # portrait: 기존 GLB 렌더 PNG가 있으면 카드에 띄운다(라비=Test Ch 렌더). 없으면 역할 아이콘으로 폴백.
 const DEFS := [
-	{"id": "ravi", "name": "라비", "color": Color(0.45, 0.62, 0.95), "glb": "res://scripts/glbs/Warrior 01.glb",
+	{"id": "ravi", "name": "용병W", "color": Color(0.45, 0.62, 0.95), "glb": "res://scripts/glbs/Warrior 01.glb",
 		"portrait": "", "badge": Color(0.30, 0.45, 0.85), "icon": "sword"},
-	{"id": "sohee", "name": "소희", "color": Color(0.95, 0.55, 0.72), "glb": "res://scripts/glbs/Healer 01.glb",
+	{"id": "sohee", "name": "용병S", "color": Color(0.95, 0.55, 0.72), "glb": "res://scripts/glbs/Healer 01.glb",
 		"portrait": "", "badge": Color(0.85, 0.35, 0.55), "icon": "heart"},
-	{"id": "aron", "name": "아론", "color": Color(0.85, 0.45, 0.28), "glb": "res://scripts/glbs/Wizard 01.glb",
+	{"id": "aron", "name": "용병D", "color": Color(0.85, 0.45, 0.28), "glb": "res://scripts/glbs/Wizard 01.glb",
 		"portrait": "", "badge": Color(0.70, 0.40, 0.22), "icon": "staff"},
 ]
 
