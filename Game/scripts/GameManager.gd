@@ -12,14 +12,7 @@ var _board: Board
 var _logs: Array[Log] = []
 var _coins: int = 0
 var _best: int = 0
-# 스폰 난이도는 StageState.config()에서 스테이지별로 채운다(_apply_stage_config).
-var _max_enemies := 6
-const MIN_ENEMY_SPAWN_DISTANCE := 10
-const SPAWN_DISTANCE_BAND := 6
-var _spawn_interval := 2.5
-var _strong_chance := 0.15
-var _enemy_speed_mul := 1.0
-var _spawn_timer := 0.0
+var _enemy_spawner := EnemySpawner.new()
 var _hud: Hud
 var _camera: Camera3D
 
@@ -29,8 +22,6 @@ var _camera: Camera3D
 var _flash_mesh: SphereMesh
 var _shard_mesh: BoxMesh        # 표면 0에 발광 파편 머티리얼이 박힌 공유 메시
 var _splash_drop_mesh: SphereMesh  # 표면 0에 물방울 머티리얼이 박힌 공유 메시
-const CAMERA_OFFSET := Vector3(0, 12, -8.5)
-const CAMERA_LOOK_AHEAD := 8.5  # Look ahead on +z so portrait framing keeps action lower.
 
 func _ready() -> void:
 	randomize()  # 적 스폰 위치 + 일반몹 종류가 매 실행마다 달라지게 시드 초기화
@@ -186,11 +177,7 @@ func _on_hero_selected(index: int) -> void:
 
 func _apply_stage_config() -> void:
 	# 선택된 스테이지의 난이도를 스폰 파라미터에 반영(보드는 동일, 적 압박만 달라진다).
-	var cfg := StageState.config()
-	_spawn_interval = float(cfg.get("spawn_interval", _spawn_interval))
-	_max_enemies = int(cfg.get("max_enemies", _max_enemies))
-	_strong_chance = float(cfg.get("strong_chance", _strong_chance))
-	_enemy_speed_mul = float(cfg.get("enemy_speed_mul", _enemy_speed_mul))
+	_enemy_spawner.configure(StageState.config())
 
 func _build_environment() -> void:
 	# 부드러운 오후 햇살: 직사광은 살짝 누그러뜨리고, 그림자/접지 음영(SSAO)으로 형태를 잡는다.
@@ -264,10 +251,8 @@ func _build_environment() -> void:
 	add_child(fill)
 
 	_camera = Camera3D.new()
-	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	_camera.size = 11.0  # 직교 가시 폭(KeepAspect=Width 기준). mokup처럼 보드 폭·전방 레인을 더 보이게 확대.
-	_camera.keep_aspect = Camera3D.KEEP_WIDTH
-	_camera.position = Vector3(GridUtil.COLS / 2.0, 0, 0) + CAMERA_OFFSET
+	CameraRig.setup(_camera)
+	_camera.position = Vector3(GridUtil.COLS / 2.0, 0, 0) + GameConfig.CAMERA_OFFSET
 	add_child(_camera)
 	_camera.current = true
 
@@ -309,90 +294,18 @@ func _add_key_action(action_name: String, keys: Array) -> void:
 		ev.physical_keycode = k
 		InputMap.action_add_event(action_name, ev)
 
-func _spawn_enemy() -> void:
-	var grail_cell := Vector2i(_grail.cx, _grail.get_cz())
-	var cell := grail_cell
-	var found := false
-	for guard in 24:
-		var ang := randf() * TAU
-		var dist := MIN_ENEMY_SPAWN_DISTANCE + randf() * SPAWN_DISTANCE_BAND
-		var cx := GridUtil.clamp_col(grail_cell.x + roundi(cos(ang) * dist))
-		var cz := GridUtil.clamp_row(grail_cell.y + roundi(sin(ang) * dist))
-		cell = Vector2i(cx, cz)
-		var manhattan := absi(cx - grail_cell.x) + absi(cz - grail_cell.y)
-		if manhattan >= MIN_ENEMY_SPAWN_DISTANCE:
-			found = true
-			break
-
-	if not found:
-		# 24회 랜덤 시도가 모두 실패하면(성배가 보드 가장자리·모서리라 clamp가 후보를
-		# MIN_DIST 안쪽으로 당김) 결정론적 fallback. 보드(19×30)는 z축 여유만으로
-		# 어디서든 MIN_DIST 확보 가능: z 여유가 큰 방향으로 MIN_DIST만큼 떨어뜨린다.
-		var gz := grail_cell.y
-		var zdir := 1 if gz <= GridUtil.ROWS - 1 - MIN_ENEMY_SPAWN_DISTANCE else -1
-		var fcz := GridUtil.clamp_row(gz + zdir * MIN_ENEMY_SPAWN_DISTANCE)
-		var fcx := grail_cell.x
-		# clamp으로 z 거리가 모자라면 보드 폭이 넓은 쪽으로 x축에서 남은 거리를 보충.
-		var deficit := MIN_ENEMY_SPAWN_DISTANCE - absi(fcz - gz)
-		if deficit > 0:
-			var xdir := 1 if grail_cell.x <= (GridUtil.COLS - 1) / 2 else -1
-			fcx = GridUtil.clamp_col(grail_cell.x + xdir * deficit)
-		cell = Vector2i(fcx, fcz)
-
-	var enemy := Enemy.new()
-	# 강한 적(Boogeyman glb) 비율은 스테이지 난이도(_strong_chance)에 따른다. 나머지는 일반 몬스터.
-	var hp: int = randi_range(2, 3) if randf() < _strong_chance else 1
-	enemy.init(_grail, cell, hp)
-	enemy.speed_mul = _enemy_speed_mul
-	add_child(enemy)
-	_enemies.append(enemy)
-
 func _process(delta: float) -> void:
 	if _state != State.PLAYING:
 		return
 
-	var focus := (_grail.position + _player.position) * 0.5
-	var desired := focus + CAMERA_OFFSET
-	_camera.position = _camera.position.lerp(desired, 1.0 - exp(-5.0 * delta))
-	var look_target := focus + Vector3(0, 0, CAMERA_LOOK_AHEAD)
-	_camera.look_at(look_target, Vector3.UP)
-
-	_resolve_water(delta)
+	CameraRig.update(_camera, _grail, _player, delta)
+	WaterResolver.update(_player, _logs, delta, _drown_player)
 	_update_progress_hud()
 
-	_spawn_timer += delta
-	if _spawn_timer >= _spawn_interval and _enemies.size() < _max_enemies:
-		_spawn_timer = 0.0
-		_spawn_enemy()
-
-	for i in range(_enemies.size() - 1, -1, -1):
-		var e := _enemies[i]
-
-		# Enemy vs player: 1 damage; 살아남은 적은 넉백+기절.
-		if e.stun <= 0.0 and e.position.distance_to(_player.position) < 0.6:
-			var sep := e.position - _player.position
-			if e.take_hit():
-				_spawn_death_fx(e.global_position)
-				e.queue_free()
-				_enemies.remove_at(i)
-				_player.knockback(-sep)
-				_award_coin()
-				continue
-			e.knockback(sep)
-			_player.knockback(-sep)
-			continue  # 방금 넉백된 적은 이 프레임에 성배 피해 X
-
-		# 적 ↔ 성배: 피해가 실제로 들어갔을 때만 적 소멸 (+ death 파티클).
-		if e.position.distance_to(_grail.position) < 0.6:
-			if _grail.take_damage():
-				AudioManager.sfx("hit")  # 마차 피격
-				_spawn_death_fx(e.global_position)  # queue_free 전에 위치 확보
-				e.queue_free()
-				_enemies.remove_at(i)
-				_award_coin()
-			else:
-				# 성배 무적 중 — 공짜 처치/FX 대신 적을 튕겨낸다(무적 끝나면 재충돌).
-				e.knockback(e.position - _grail.position)
+	var spawned := _enemy_spawner.tick(delta, self, _grail, _enemies.size())
+	if spawned != null:
+		_enemies.append(spawned)
+	CombatResolver.resolve(_enemies, _player, _grail, _on_enemy_killed, _on_grail_damaged)
 
 # FX 메시/머티리얼을 1회 만들어 캐시(전투 중 할당·셰이더 컴파일 스파이크 제거).
 func _build_fx_resources() -> void:
@@ -462,6 +375,13 @@ func _award_coin() -> void:
 	AudioManager.sfx("coin", 0.08)  # 약간의 피치 변주로 연타가 단조롭지 않게
 	SaveManager.add_coins(1)        # 누적은 라운드 종료 시 commit()으로 디스크 반영
 
+func _on_enemy_killed(pos: Vector3) -> void:
+	_spawn_death_fx(pos)
+	_award_coin()
+
+func _on_grail_damaged() -> void:
+	AudioManager.sfx("hit")
+
 func _update_progress_hud() -> void:
 	# 스코어 = 성배마차가 전진한 행 수. BEST는 세션 최고.
 	var score := _grail.get_cz()
@@ -469,33 +389,10 @@ func _update_progress_hud() -> void:
 		_best = score
 	_hud.set_score(score, _best)
 
-# 플레이어가 물에 빠진 상태면 통나무에 태우거나(드리프트) 익사 처리한다.
-func _resolve_water(delta: float) -> void:
-	if _player.is_hopping():
-		return
-	var pcx := _player.cx
-	var pcz := _player.cz
-	if not LaneConfig.is_drown_cell(pcx, pcz):
-		return
-	var carrier := _log_at(_player.position.x, pcz)
-	if carrier != null:
-		_player.ride(carrier.drift_dx(delta))
-		# 통나무에 실려 보드 밖으로 나가면 익사.
-		if _player.position.x < -0.6 or _player.position.x > float(GridUtil.COLS - 1) + 0.6:
-			_drown_player(pcz)
-	else:
-		_drown_player(pcz)
-
-func _log_at(world_x: float, cz: int) -> Log:
-	for log in _logs:
-		if log.cz == cz and log.covers_x(world_x):
-			return log
-	return null
-
 func _drown_player(cz: int) -> void:
 	_spawn_splash_fx(_player.global_position)
 	AudioManager.sfx("splash")
-	var safe := _safe_row_below(cz)
+	var safe := WaterResolver.safe_row_below(cz)
 	_player.splash_reset(_player.cx, safe)
 
 func _spawn_splash_fx(pos: Vector3) -> void:
@@ -518,12 +415,6 @@ func _spawn_splash_fx(pos: Vector3) -> void:
 			fx.queue_free()
 	)
 
-func _safe_row_below(cz: int) -> int:
-	for z in range(cz - 1, -1, -1):
-		if not LaneConfig.is_water(z):
-			return z
-	return 0
-
 func _on_win() -> void:
 	if _state != State.PLAYING:
 		return
@@ -532,7 +423,7 @@ func _on_win() -> void:
 	AudioManager.sfx("win")
 	SaveManager.mark_stage_cleared(StageState.current)
 	_finalize_run()
-	_hud.show_result("ARRIVED!", Color(0.3, 0.8, 0.3))
+	_hud.show_result(GameConfig.TEXT_RESULT_WIN, Color(0.3, 0.8, 0.3), _grail.get_cz(), _coins, _best)
 	_freeze_actors()
 
 func _on_lose() -> void:
@@ -542,7 +433,7 @@ func _on_lose() -> void:
 	AudioManager.stop_bgm()
 	AudioManager.sfx("lose")
 	_finalize_run()
-	_hud.show_result("MISSION FAILED", Color(1, 0.24, 0))
+	_hud.show_result(GameConfig.TEXT_RESULT_LOSE, Color(1, 0.24, 0), _grail.get_cz(), _coins, _best)
 	_freeze_actors()
 
 func _finalize_run() -> void:
@@ -577,7 +468,7 @@ func _restart() -> void:
 		_player.queue_free()
 
 	_state = State.PLAYING
-	_spawn_timer = 0.0
+	_enemy_spawner.reset()
 	_coins = 0
 	AudioManager.play_bgm("gameplay")
 	_hud.hide_result()
@@ -586,5 +477,4 @@ func _restart() -> void:
 	_spawn_actors()
 
 	# Snap the camera onto the freshly reset actors so it doesn't slide in.
-	var focus := (_grail.position + _player.position) * 0.5
-	_camera.position = focus + CAMERA_OFFSET
+	CameraRig.snap(_camera, _grail, _player)

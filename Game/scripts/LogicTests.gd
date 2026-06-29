@@ -98,7 +98,22 @@ func _ready() -> void:
 	var hud := Hud.new()
 	add_child(hud)
 	_check("hud-hero-cards", hud.hero_card_count() == HeroRoster.count())
+	_check("hud-generated-frame", hud.has_generated_frame())
+	hud.set_summoned({0: true, 2: true})
+	_check("hud-summon-state", hud.summoned_count() == 2)
+	hud.show_result("TEST", Color.WHITE, 7, 3, 9)
+	_check("hud-result-details", hud.result_visible() and hud.result_summary_text().contains("거리 7") and hud.result_summary_text().contains("코인 3"))
 	hud.free()
+
+	# Refactor helpers: central config, gesture resolver, enemy spawn fallback, water helper.
+	var safe := GameConfig.safe_margins()
+	_check("gameconfig-safe-margins", safe.has("top") and safe.has("bottom") and float(safe["top"]) >= 0.0)
+	var tap := HudGestureInput.resolve_delta(Vector2.ZERO)
+	var swipe_right := HudGestureInput.resolve_delta(Vector2(200, 0))
+	_check("gesture-resolver", tap["dir"] == Vector2i(0, 1) and swipe_right["dir"] == Vector2i(-1, 0))
+	var fallback := EnemySpawner.fallback_spawn_cell(Vector2i(GridUtil.COLS / 2, 0))
+	_check("enemy-spawner-fallback", absi(fallback.x - GridUtil.COLS / 2) + absi(fallback.y - 0) >= GameConfig.ENEMY_MIN_SPAWN_DISTANCE)
+	_check("water-safe-row", WaterResolver.safe_row_below(6) == 5)
 
 	print("[selftest] ALL PASS" if _fail == 0 else "[selftest] %d FAIL" % _fail)
 	get_tree().quit(0 if _fail == 0 else 1)
