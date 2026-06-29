@@ -23,106 +23,83 @@ var _best_label: Label
 var _coin_label: Label
 var _result_panel: Panel
 var _result_label: Label
+var _result_stats_label: Label
 var _pause_label: Label
+var _input_feedback: Label
+var _feedback_tween: Tween
+var _gesture := HudGestureInput.new()
 var _paused := false
-
-const SWIPE_MIN := 70.0   # 릴리스 시 이보다 짧은 드래그는 탭(전진)으로 처리
-const DRAG_STEP := 110.0  # 누른 채 끄는 도중 이 거리를 넘으면 즉시 방향 hop + 기준점 재설정(연속 이동)
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS  # 일시정지 중에도 HUD 동작
+	_gesture.direction_resolved.connect(_on_gesture_direction)
+	_build_generated_frame()
 	_build_top_bar()
 	_build_drag_hint()
+	_build_input_feedback()
 	_build_hero_cards()
 	_build_pause_overlay()
 	_build_result_panel()
 
 # ── 스타일 헬퍼 ────────────────────────────────────────────────
 func _panel_style(bg: Color, radius: int, border_col: Color = Color(0, 0, 0, 0), border_w: int = 0) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.corner_radius_top_left = radius
-	sb.corner_radius_top_right = radius
-	sb.corner_radius_bottom_left = radius
-	sb.corner_radius_bottom_right = radius
-	if border_w > 0:
-		sb.border_color = border_col
-		sb.set_border_width_all(border_w)
-	sb.content_margin_left = 16
-	sb.content_margin_right = 16
-	sb.content_margin_top = 10
-	sb.content_margin_bottom = 10
-	return sb
+	return HudTheme.panel_style(bg, radius, border_col, border_w)
 
 func _label(text: String, size: int, color: Color) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_color", color)
-	l.add_theme_color_override("font_outline_color", Color(0.10, 0.12, 0.10, 0.85))
-	l.add_theme_constant_override("outline_size", 8)
-	return l
+	return HudTheme.label(text, size, color)
 
 # ── 노드 기반 아이콘 (OS 이모지 대체) ──────────────────────────
 func _poly(points: PackedVector2Array, color: Color) -> Polygon2D:
-	var p := Polygon2D.new()
-	p.polygon = points
-	p.color = color
-	return p
+	return HudTheme.poly(points, color)
 
 func _disc(cx: float, cy: float, r: float, color: Color) -> Polygon2D:
-	var pts := PackedVector2Array()
-	for i in 18:
-		var a := TAU * float(i) / 18.0
-		pts.append(Vector2(cx + cos(a) * r, cy + sin(a) * r))
-	return _poly(pts, color)
+	return HudTheme.disc(cx, cy, r, color)
 
 # 금화 아이콘(겹친 디스크). pos 중심에 놓는다.
 func _coin_icon(pos: Vector2, r: float) -> Node2D:
-	var root := Node2D.new()
-	root.position = pos
-	root.add_child(_disc(0, 0, r, Color(0.78, 0.58, 0.15)))
-	root.add_child(_disc(0, 0, r * 0.78, Color(1.0, 0.85, 0.30)))
-	root.add_child(_disc(0, 0, r * 0.42, Color(0.85, 0.65, 0.18)))
-	return root
+	return HudTheme.coin_icon(pos, r)
 
 # 역할 아이콘: 검(전사) / 하트(힐러) / 지팡이(마법사). h=대략 반높이(px).
 func _role_icon(icon: String, h: float) -> Node2D:
-	var root := Node2D.new()
-	match icon:
-		"sword":
-			root.add_child(_poly(PackedVector2Array([
-				Vector2(-0.12 * h, -h), Vector2(0.12 * h, -h),
-				Vector2(0.17 * h, 0.30 * h), Vector2(-0.17 * h, 0.30 * h)]), Color(0.90, 0.93, 0.98)))
-			root.add_child(_poly(PackedVector2Array([
-				Vector2(-0.5 * h, 0.30 * h), Vector2(0.5 * h, 0.30 * h),
-				Vector2(0.5 * h, 0.45 * h), Vector2(-0.5 * h, 0.45 * h)]), Color(0.88, 0.66, 0.20)))
-			root.add_child(_poly(PackedVector2Array([
-				Vector2(-0.10 * h, 0.45 * h), Vector2(0.10 * h, 0.45 * h),
-				Vector2(0.10 * h, 0.90 * h), Vector2(-0.10 * h, 0.90 * h)]), Color(0.45, 0.30, 0.18)))
-			root.add_child(_disc(0, 0.95 * h, 0.12 * h, Color(0.88, 0.66, 0.20)))
-		"heart":
-			var pts := PackedVector2Array()
-			for i in 25:
-				var t := TAU * float(i) / 24.0
-				var x := 16.0 * pow(sin(t), 3.0)
-				var y := -(13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t))
-				pts.append(Vector2(x / 16.0 * h, y / 16.0 * h * 0.9 - 0.08 * h))
-			root.add_child(_poly(pts, Color(0.95, 0.42, 0.56)))
-		"staff":
-			root.add_child(_poly(PackedVector2Array([
-				Vector2(-0.09 * h, -0.30 * h), Vector2(0.09 * h, -0.30 * h),
-				Vector2(0.09 * h, 0.92 * h), Vector2(-0.09 * h, 0.92 * h)]), Color(0.52, 0.35, 0.20)))
-			root.add_child(_disc(0, -0.52 * h, 0.32 * h, Color(0.45, 0.80, 1.0)))
-			root.add_child(_disc(0, -0.52 * h, 0.18 * h, Color(0.88, 0.96, 1.0)))
-	return root
+	return HudTheme.role_icon(icon, h)
+
+func _build_generated_frame() -> void:
+	var tex := _load_texture(GameConfig.HUD_FRAME_TEXTURE)
+	if tex == null:
+		return
+	var frame := TextureRect.new()
+	frame.name = "GeneratedHudFrame"
+	frame.texture = tex
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	frame.stretch_mode = TextureRect.STRETCH_SCALE
+	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	frame.modulate = Color(1, 1, 1, 0.92)
+	add_child(frame)
+
+func _load_texture(path: String) -> Texture2D:
+	if ResourceLoader.exists(path):
+		var res = load(path)
+		if res is Texture2D:
+			return res
+	var img := Image.new()
+	if img.load(path) == OK:
+		return ImageTexture.create_from_image(img)
+	return null
+
+func has_generated_frame() -> bool:
+	return get_node_or_null("GeneratedHudFrame") != null
 
 # ── 상단 바 ────────────────────────────────────────────────────
 func _build_top_bar() -> void:
+	var safe := GameConfig.safe_margins()
+	var left_margin := float(safe["left"])
+	var right_margin := float(safe["right"])
+	var top_margin := float(safe["top"])
 	# 좌측: Guardian, HQ + HP바 + 레벨
 	var left := Panel.new()
 	left.add_theme_stylebox_override("panel", _panel_style(Color(0.16, 0.20, 0.16, 0.78), 22))
-	left.position = Vector2(28, 36)
+	left.position = Vector2(left_margin, top_margin)
 	left.custom_minimum_size = Vector2(440, 150)
 	left.size = Vector2(440, 150)
 	add_child(left)
@@ -139,7 +116,7 @@ func _build_top_bar() -> void:
 	lv.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	lv_badge.add_child(lv)
 
-	var title := _label("Doto, HQ", 34, Color(0.96, 0.98, 0.92))
+	var title := _label(GameConfig.TEXT_HQ, 34, Color(0.96, 0.98, 0.92))
 	title.position = Vector2(128, 22)
 	left.add_child(title)
 
@@ -163,7 +140,7 @@ func _build_top_bar() -> void:
 	_score_label.offset_bottom = 160
 	add_child(_score_label)
 
-	_best_label = _label("BEST 0", 38, Color(1, 0.92, 0.5))
+	_best_label = _label("%s 0" % GameConfig.TEXT_BEST_PREFIX, 38, Color(1, 0.92, 0.5))
 	_best_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_best_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	_best_label.offset_top = 152
@@ -174,10 +151,16 @@ func _build_top_bar() -> void:
 	var coin_pill := Panel.new()
 	coin_pill.add_theme_stylebox_override("panel", _panel_style(Color(0.16, 0.20, 0.16, 0.78), 24))
 	coin_pill.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	coin_pill.offset_left = -260
-	coin_pill.offset_right = -120
-	coin_pill.offset_top = 40
-	coin_pill.offset_bottom = 110
+	var pause_w := 76.0
+	var coin_w := 140.0
+	var gap := 16.0
+	var pause_right := -right_margin
+	var pause_left := pause_right - pause_w
+	var coin_right := pause_left - gap
+	coin_pill.offset_left = coin_right - coin_w
+	coin_pill.offset_right = coin_right
+	coin_pill.offset_top = top_margin + 4.0
+	coin_pill.offset_bottom = top_margin + 74.0
 	add_child(coin_pill)
 	coin_pill.add_child(_coin_icon(Vector2(34, 35), 22))  # 드로운 금화 아이콘(이모지 대체)
 	_coin_label = _label("0", 36, Color(1, 0.86, 0.3))
@@ -194,34 +177,48 @@ func _build_top_bar() -> void:
 	pause_btn.add_theme_stylebox_override("hover", _panel_style(Color(0.36, 0.62, 1.0), 22))
 	pause_btn.add_theme_stylebox_override("pressed", _panel_style(Color(0.24, 0.46, 0.85), 22))
 	pause_btn.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	pause_btn.offset_left = -104
-	pause_btn.offset_right = -28
-	pause_btn.offset_top = 40
-	pause_btn.offset_bottom = 116
+	pause_btn.offset_left = pause_left
+	pause_btn.offset_right = pause_right
+	pause_btn.offset_top = top_margin + 4.0
+	pause_btn.offset_bottom = top_margin + 80.0
 	pause_btn.pressed.connect(_toggle_pause)
 	add_child(pause_btn)
 
 # ── 드래그 힌트 ────────────────────────────────────────────────
 func _build_drag_hint() -> void:
-	var hint := _label("↑ DRAG TO MOVE", 34, Color(1, 1, 1, 0.85))
+	var safe := GameConfig.safe_margins()
+	var hint := _label("↑ %s" % GameConfig.TEXT_DRAG_HINT, 34, Color(1, 1, 1, 0.85))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	hint.offset_top = -360
-	hint.offset_bottom = -300
+	hint.offset_top = -float(safe["bottom"]) - 320.0
+	hint.offset_bottom = -float(safe["bottom"]) - 260.0
 	add_child(hint)
+
+func _build_input_feedback() -> void:
+	_input_feedback = _label("", 96, Color(1.0, 0.95, 0.55, 0.0))
+	_input_feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_input_feedback.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_input_feedback.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_input_feedback.offset_left = -90
+	_input_feedback.offset_right = 90
+	_input_feedback.offset_top = 190
+	_input_feedback.offset_bottom = 330
+	_input_feedback.visible = false
+	add_child(_input_feedback)
 
 # ── 하단 영웅 카드 ─────────────────────────────────────────────
 func _build_hero_cards() -> void:
+	var safe := GameConfig.safe_margins()
 	var bar := Control.new()
 	bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	bar.offset_top = -280
-	bar.offset_bottom = -40
+	bar.offset_top = -float(safe["bottom"]) - 240.0
+	bar.offset_bottom = -float(safe["bottom"])
 	add_child(bar)
 	_hero_bar = bar
 
 	# 편집 버튼 (좌하단) → 영웅 편성/레벨업 오버레이 토글
 	var edit := Button.new()
-	edit.text = "편집"
+	edit.text = GameConfig.TEXT_EDIT
 	edit.add_theme_font_size_override("font_size", 32)
 	edit.add_theme_stylebox_override("normal", _panel_style(Color(0.20, 0.24, 0.20, 0.85), 18))
 	edit.add_theme_stylebox_override("hover", _panel_style(Color(0.26, 0.30, 0.26, 0.9), 18))
@@ -244,7 +241,7 @@ func _populate_hero_cards() -> void:
 	var total := card_w * heroes.size() + gap * (heroes.size() - 1)
 	var start_x := (1080.0 - total) * 0.5
 	for i in heroes.size():
-		_make_hero_card(_hero_bar, heroes[i], i, start_x + float(i) * (card_w + gap), card_w, _summoned.has(i))
+		_make_hero_card(_hero_bar, heroes[i], i, start_x + float(i) * (card_w + gap), card_w, _summoned.has(i), HeroRoster.active_index() == i)
 
 func refresh_hero_cards() -> void:
 	if _hero_bar != null:
@@ -266,13 +263,17 @@ func hero_card_count() -> int:
 			n += 1
 	return n
 
-func _make_hero_card(parent: Control, hero, index: int, x: float, w: float, selected: bool) -> void:
+func _make_hero_card(parent: Control, hero, index: int, x: float, w: float, summoned: bool, active: bool) -> void:
 	var card := Panel.new()
 	card.set_meta("hero_card", true)
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE  # 탭은 위의 투명 버튼이 처리
 	var bg := Color(0.95, 0.93, 0.86, 0.96)
-	var border_col := Color(0.30, 0.78, 0.40) if selected else Color(0.55, 0.50, 0.42)
-	var border_w := 8 if selected else 3
+	var border_col := Color(0.30, 0.78, 0.40) if summoned else Color(0.55, 0.50, 0.42)
+	if active and summoned:
+		border_col = Color(1.0, 0.72, 0.20)
+	elif active:
+		border_col = Color(0.30, 0.55, 0.95)
+	var border_w := 8 if active or summoned else 3
 	card.add_theme_stylebox_override("panel", _panel_style(bg, 22, border_col, border_w))
 	card.position = Vector2(x, 40)
 	card.custom_minimum_size = Vector2(w, 200)
@@ -328,14 +329,16 @@ func _make_hero_card(parent: Control, hero, index: int, x: float, w: float, sele
 	lv_num.add_theme_constant_override("outline_size", 0)
 	lv.add_child(lv_num)
 
-	# 좌상단 소환 상태 표식: 소환됨이면 초록 ✓, 아니면 회색 ＋(탭하면 소환).
-	var marker_col := Color(0.20, 0.70, 0.30) if selected else Color(0.52, 0.48, 0.42)
-	var marker := _label("✓" if selected else "＋", 34, marker_col)
+	# 좌상단 상태 표식: 조작 영웅과 호위 소환 상태를 별도로 읽히게 한다.
+	var marker_col := border_col
+	var marker_text := "★" if active else ("✓" if summoned else "＋")
+	var marker := _label(marker_text, 34, marker_col)
 	marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	marker.position = Vector2(10, 2)
 	marker.add_theme_constant_override("outline_size", 0)
 	card.add_child(marker)
-	var status := _label("호위 중" if selected else "탭하여 소환", 22, marker_col)
+	var status_text := "조작+호위" if active and summoned else ("조작 중" if active else ("호위 중" if summoned else "소환"))
+	var status := _label(status_text, 22, marker_col)
 	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status.position = Vector2(0, 170)
@@ -402,7 +405,7 @@ func _build_edit_panel() -> void:
 		row_y += 175.0
 
 	var close := Button.new()
-	close.text = "닫기"
+	close.text = GameConfig.TEXT_CLOSE
 	close.add_theme_font_size_override("font_size", 38)
 	close.add_theme_stylebox_override("normal", _panel_style(Color(0.30, 0.55, 0.95), 18))
 	close.add_theme_stylebox_override("hover", _panel_style(Color(0.36, 0.62, 1.0), 18))
@@ -477,7 +480,7 @@ func _try_levelup(hero_id: String, cost: int) -> void:
 
 # ── 일시정지 ───────────────────────────────────────────────────
 func _build_pause_overlay() -> void:
-	_pause_label = _label("PAUSED", 90, Color(1, 1, 1))
+	_pause_label = _label(GameConfig.TEXT_PAUSED, 90, Color(1, 1, 1))
 	_pause_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_pause_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	_pause_label.offset_left = -300
@@ -512,8 +515,16 @@ func _build_result_panel() -> void:
 	_result_label.offset_bottom = 150
 	_result_panel.add_child(_result_label)
 
+	_result_stats_label = _label("", 34, Color(0.92, 0.95, 0.88))
+	_result_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_stats_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_result_stats_label.offset_top = 155
+	_result_stats_label.offset_bottom = 230
+	_result_stats_label.add_theme_constant_override("outline_size", 4)
+	_result_panel.add_child(_result_stats_label)
+
 	var retry := Button.new()
-	retry.text = "RETRY"
+	retry.text = GameConfig.TEXT_RETRY
 	retry.add_theme_font_size_override("font_size", 40)
 	retry.add_theme_stylebox_override("normal", _panel_style(Color(0.30, 0.70, 0.35), 18))
 	retry.add_theme_stylebox_override("hover", _panel_style(Color(0.36, 0.78, 0.40), 18))
@@ -528,7 +539,7 @@ func _build_result_panel() -> void:
 	_result_panel.add_child(retry)
 
 	var menu := Button.new()
-	menu.text = "STAGE"
+	menu.text = GameConfig.TEXT_STAGE
 	menu.add_theme_font_size_override("font_size", 40)
 	menu.add_theme_stylebox_override("normal", _panel_style(Color(0.30, 0.55, 0.95), 18))
 	menu.add_theme_stylebox_override("hover", _panel_style(Color(0.36, 0.62, 1.0), 18))
@@ -540,45 +551,28 @@ func _build_result_panel() -> void:
 		menu_pressed.emit())
 	_result_panel.add_child(menu)
 
-# ── 입력 (스와이프/탭) ─────────────────────────────────────────
-var _swipe_active := false
-var _swipe_moved := false
-var _swipe_start := Vector2.ZERO
-
 func _unhandled_input(event: InputEvent) -> void:
-	if _paused:
-		return
-	if event is InputEventScreenTouch:
-		if event.pressed:
-			_swipe_active = true
-			_swipe_moved = false
-			_swipe_start = event.position
-		elif _swipe_active:
-			_swipe_active = false
-			if not _swipe_moved:
-				_resolve_gesture(event.position - _swipe_start)  # 탭 또는 짧은 스와이프(릴리스)
-	elif event is InputEventScreenDrag and _swipe_active:
-		# 누른 채 충분히 끌면 즉시 방향 hop을 내고 기준점을 옮긴다 → 끌고 있는 동안 연속 이동.
-		# (Player.try_hop이 hop 쿨다운으로 과다 입력을 막아준다.)
-		var drag := event as InputEventScreenDrag
-		var d := drag.position - _swipe_start
-		if d.length() >= DRAG_STEP:
-			_emit_dir(d)
-			_swipe_start = drag.position
-			_swipe_moved = true
+	_gesture.handle_event(event, _paused)
 
-func _resolve_gesture(delta: Vector2) -> void:
-	if delta.length() < SWIPE_MIN:
-		hop_requested.emit(Vector2i(0, 1))  # 탭 = 전진
-		return
-	_emit_dir(delta)
+func _on_gesture_direction(dir: Vector2i, glyph: String) -> void:
+	hop_requested.emit(dir)
+	_show_input_feedback(glyph)
 
-func _emit_dir(delta: Vector2) -> void:
-	# 카메라가 +z를 바라보므로 화면 좌우와 월드 x축이 반대다.
-	if absf(delta.x) > absf(delta.y):
-		hop_requested.emit(Vector2i(-1, 0) if delta.x > 0.0 else Vector2i(1, 0))
-	else:
-		hop_requested.emit(Vector2i(0, 1) if delta.y < 0.0 else Vector2i(0, -1))
+func _show_input_feedback(glyph: String) -> void:
+	if _input_feedback == null:
+		return
+	if _feedback_tween != null and _feedback_tween.is_valid():
+		_feedback_tween.kill()
+	_input_feedback.text = glyph
+	_input_feedback.visible = true
+	_input_feedback.modulate = Color(1, 1, 1, 1)
+	_input_feedback.scale = Vector2.ONE * 0.75
+	_feedback_tween = create_tween()
+	_feedback_tween.tween_property(_input_feedback, "scale", Vector2.ONE * 1.15, 0.08).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_feedback_tween.tween_property(_input_feedback, "modulate:a", 0.0, 0.32).set_delay(0.12)
+	_feedback_tween.tween_callback(func() -> void:
+		if _input_feedback != null:
+			_input_feedback.visible = false)
 
 # ── 외부 갱신 API ──────────────────────────────────────────────
 func set_health(hp: int, max_hp: int) -> void:
@@ -587,15 +581,28 @@ func set_health(hp: int, max_hp: int) -> void:
 
 func set_score(score: int, best: int) -> void:
 	_score_label.text = str(score)
-	_best_label.text = "BEST %d" % best
+	_best_label.text = "%s %d" % [GameConfig.TEXT_BEST_PREFIX, best]
 
 func set_coins(n: int) -> void:
 	_coin_label.text = str(n)
 
-func show_result(title: String, color: Color) -> void:
+func show_result(title: String, color: Color, score: int = -1, coins: int = 0, best: int = 0) -> void:
 	_result_label.text = title
 	_result_label.add_theme_color_override("font_color", color)
+	if score >= 0:
+		_result_stats_label.text = "거리 %d  ·  코인 %d  ·  최고 %d" % [score, coins, best]
+	else:
+		_result_stats_label.text = ""
 	_result_panel.visible = true
 
 func hide_result() -> void:
 	_result_panel.visible = false
+
+func result_visible() -> bool:
+	return _result_panel != null and _result_panel.visible
+
+func result_summary_text() -> String:
+	return _result_stats_label.text if _result_stats_label != null else ""
+
+func summoned_count() -> int:
+	return _summoned.size()
