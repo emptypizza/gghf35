@@ -29,6 +29,7 @@ const CARD_GAP := 34.0
 const CARD_RAISE := 18.0   # 소환 중인 카드가 위로 솟는 양
 const CARD_PAD := 12.0
 var _cards: Array = []      # 카드별 노드 묶음 {root, body, tag, color, index}
+var _cards_row: Control     # 카드 행 컨테이너(뷰포트 바닥 앵커)
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -160,25 +161,30 @@ func has_generated_frame() -> bool:
 
 # 하단 영웅 카드 3장을 화면 아래 중앙에 깐다. HeroRoster 정의 순서 = 카드 순서.
 func _build_bottom_cards() -> void:
-	for c in _cards:
-		var r = c.get("root")
-		if is_instance_valid(r):
-			r.queue_free()
+	if is_instance_valid(_cards_row):
+		_cards_row.queue_free()
+	_cards_row = null
 	_cards.clear()
 	var heroes := HeroRoster.all()
 	var n := heroes.size()
 	if n == 0:
 		return
 	var safe := GameConfig.safe_margins()
-	var bottom_margin := float(safe["bottom"])
+	var bottom_gap := float(safe["bottom"])  # 노치/제스처바만 피하는 최소 여백
 	var total_w := float(n) * CARD_W + float(n - 1) * CARD_GAP
 	var start_x := (float(GameConfig.DESIGN_WIDTH) - total_w) * 0.5
-	# 카드의 바닥을 하단 안전여백에 고정. root는 솟는 높이만큼 더 높다(위로 솟을 공간).
-	var base_y := float(GameConfig.DESIGN_HEIGHT) - bottom_margin - (CARD_H + CARD_RAISE)
+	# 카드 행을 뷰포트의 실제 바닥에 앵커한다. stretch=expand라 디바이스가 디자인(1920)보다
+	# 길면 DESIGN_HEIGHT 기준 절대좌표는 바닥에서 떠 보인다 → BOTTOM_LEFT 앵커로 화면 맨 아래에 붙인다.
+	var row := Control.new()
+	row.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(row)
+	_cards_row = row
+	var base_y := -(CARD_H + CARD_RAISE) - bottom_gap  # 바닥(앵커)에서 위로 카드+여백만큼
 	for i in n:
 		var pos := Vector2(start_x + float(i) * (CARD_W + CARD_GAP), base_y)
 		var card := _build_card(heroes[i], i, pos)
-		add_child(card["root"])
+		row.add_child(card["root"])
 		_cards.append(card)
 	_apply_summoned_states()
 
