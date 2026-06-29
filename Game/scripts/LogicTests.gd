@@ -58,6 +58,31 @@ func _ready() -> void:
 	_check("drown-river-noncenter", LaneConfig.is_drown_cell(2, 6) and LaneConfig.is_drown_cell(GridUtil.COLS - 1, 17))
 	_check("drown-bridge-safe", not LaneConfig.is_drown_cell(bc, 6) and not LaneConfig.is_drown_cell(bc, 17))
 
+	# 지상 적 물 우회: 앞에 강이 있으면 다리로 돌아간다(비행 적은 직진).
+	_check("river-between-true", LaneConfig.river_between(3, 12) and not LaneConfig.river_between(8, 12))
+	# (2,5)→(2,12): 그리디는 z로 강에 직진하지만 지상 스텝은 다리 열로 수평 우회.
+	_check("ground-detours-at-river",
+		LaneConfig.ground_step(Vector2i(2, 5), Vector2i(2, 12)) == Vector2i(1, 0)
+		and GridUtil.step_toward(Vector2i(2, 5), Vector2i(2, 12)) == Vector2i(0, 1))
+	# 같은 강 행의 다리 위에서 좌우 이동은 진동 없이 수평 스텝(advisor 지적).
+	_check("ground-bridge-same-row",
+		LaneConfig.ground_step(Vector2i(8, 6), Vector2i(10, 6)) == Vector2i(1, 0)
+		and LaneConfig.ground_step(Vector2i(10, 6), Vector2i(8, 6)) == Vector2i(-1, 0))
+	# 강 아래에서 위 성배까지 시뮬레이션: 익사 칸을 한 번도 밟지 않고 도달.
+	var gpath := Vector2i(2, 3)
+	var greached := false
+	var gdrowned := false
+	for _gi in range(400):
+		var gs := LaneConfig.ground_step(gpath, Vector2i(2, 12))
+		if gs == Vector2i.ZERO:
+			greached = true
+			break
+		gpath += gs
+		if LaneConfig.is_drown_cell(gpath.x, gpath.y):
+			gdrowned = true
+			break
+	_check("ground-routes-around-water", greached and not gdrowned)
+
 	# 일반 몬스터 스프라이트 시트 4종이 모두 존재하고 Texture2D로 로드되는지
 	var spr_ok := Enemy.GEN_SHEETS.size() == 4
 	for p in Enemy.GEN_SHEETS:

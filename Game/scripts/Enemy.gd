@@ -17,6 +17,7 @@ var _anim_t: float = 0.0
 var _cell: Vector2i
 var _target_pos: Vector3
 var _has_target := false
+var _flying := false         # bat 등 비행 적: 물 위를 직진(우회 안 함). 지상 적은 다리로 우회.
 
 # 적 메시: 일반 몬스터(잡몹)=고블린 스프라이트(sprite-forge), 강한 적=Boogeyman glb(크고 느림).
 # 둘 다 없으면 프리미티브 박스로 폴백. (Crow glb는 GameManager에서 마차 호위 동료로 사용)
@@ -77,7 +78,9 @@ func _build_sprite(is_strong: bool) -> bool:
 			avail.append(p)
 	if avail.is_empty():
 		return false
-	var tex: Texture2D = load(avail[randi() % avail.size()])
+	var chosen: String = avail[randi() % avail.size()]
+	_flying = chosen.contains("/bat/")  # 박쥐는 비행 → 물 위를 직진(우회 안 함)
+	var tex: Texture2D = load(chosen)
 	if tex == null:
 		return false
 	_sprite = Sprite3D.new()
@@ -91,7 +94,8 @@ func _build_sprite(is_strong: bool) -> bool:
 	# 한 프레임이 대략 1.2타일 높이가 되도록(일반 몹도 또렷이 읽히게 키움).
 	var frame_px: float = float(tex.get_height()) / float(GEN_ROWS)
 	_sprite.pixel_size = (1.5 if is_strong else 1.2) / maxf(frame_px, 1.0)
-	_sprite.position = Vector3(0, 0.62, 0)
+	# 비행 적은 공중에 떠 보이게 몸통만 띄운다(그림자는 지면 유지 → 부양감).
+	_sprite.position = Vector3(0, 1.15 if _flying else 0.62, 0)
 	add_child(_sprite)
 	_visual = _sprite
 	# 같은 시트로 바닥 실루엣 그림자(현재 프레임을 _process에서 동기화).
@@ -133,7 +137,8 @@ func _build_primitive(is_strong: bool) -> void:
 
 func _pick_next_target() -> void:
 	var grail_cell := Vector2i(_grail.cx, _grail.get_cz())
-	var step := GridUtil.step_toward(_cell, grail_cell)
+	# 지상 적은 강을 만나면 다리로 우회한다. 비행 적(bat)은 물 위를 직진.
+	var step := GridUtil.step_toward(_cell, grail_cell) if _flying else LaneConfig.ground_step(_cell, grail_cell)
 	if step == Vector2i.ZERO:
 		_has_target = false
 		return

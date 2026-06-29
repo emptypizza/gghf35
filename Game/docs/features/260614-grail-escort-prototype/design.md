@@ -64,7 +64,7 @@ created: 2026-06-14
 |---|---|---|
 | **성배(Grail)** | 일정 속도(≈0.667 u/s)로 `+z` 연속 직진 | 기존 평균 속도(1타일/1.5초)는 유지하고 끊김 없이 전진. 목표 도달 시 `Win` 신호 |
 | **용사(Player)** | 입력당 1타일 hop (4방향) | **방향키/WASD 한 번 누름 = 1타일 hop**(누르고 있으면 일정 간격 연속 hop), 모바일은 **스와이프/드래그**(탭=전진). 0.12s 트윈, 경계 클램프 |
-| **적(Enemy)** | **연속 슬라이드 + 직각 전용** | 일정 속도로 레인을 따라 이동. **타일 중심에 도달할 때만** 성배와의 맨해튼 거리를 줄이는 4방향 중 하나로 방향 전환. **대각선 이동 절대 없음**(팩맨 유령식 격자 추적). 잡몹은 HP 1, 강한 적은 HP 2~3이며 더 크고 느리다. |
+| **적(Enemy)** | **연속 슬라이드 + 직각 전용** | 일정 속도로 레인을 따라 이동. **타일 중심에 도달할 때만** 성배와의 맨해튼 거리를 줄이는 4방향 중 하나로 방향 전환. **대각선 이동 절대 없음**(팩맨 유령식 격자 추적). **지상 적은 강을 직진하지 않고 다리 칸으로 우회해서 건넌다**(`LaneConfig.ground_step`); **비행 적(박쥐)만 물 위를 직진**(`_flying`). 잡몹은 HP 1, 강한 적은 HP 2~3이며 더 크고 느리다. |
 
 > 핵심: 성배는 마차처럼 일정 속도로 앞으로 굴러가고, 용사는 칸 단위 hop(길건너친구식), 적은 격자 레인 위 연속 이동이되 방향 전환은 타일 중심에서만 직각으로. 비스듬한 직선 돌진 금지.
 >
@@ -90,8 +90,9 @@ created: 2026-06-14
     아래의 가장 가까운 비-강 행으로 첨벙 자동 복귀(`splash_reset`)해 즉사를 막는다. 드레인으로 HP가 0이 되면 패배.
     `GameManager._drown_player(cz, delta)` → `Grail.drain(amount)`(무적 무관) → `health_changed` → HUD HP 바.
     (이전: 즉시 복귀·HP 손실 없음 → 2026-06-30 점진 피해로 변경.)
-- 성배마차·적은 물 면역(마차는 마법 호위 대상, 적은 격자 추격 유지). 물/통나무는 **용사 전용 위험**(익사 시 호위 HP 점진 감소).
-- 적 종류: 잡몹 HP 1(기존 크기/속도), 강한 적 HP 2~3(더 큰 어두운 보라색, 약간 느림).
+- 성배마차는 물 면역(마법 호위 대상, 다리로 강을 건넌다). 물/통나무 익사는 **용사 전용 위험**(익사 시 호위 HP 점진 감소).
+- **적의 강 횡단**(2026-06-30): 지상 적은 더 이상 물 위를 직진하지 않는다. 앞에 강이 끼면(`river_between`) 다리 열(중앙 ±`BRIDGE_HALF`)로 수평 우회한 뒤 다리 위에서 강을 건넌다(`LaneConfig.ground_step`). 다리 위 같은 행에서의 좌우 이동은 진동 없이 수평 스텝으로 처리. **박쥐(`gen/bat/`)만 비행(`_flying`)** — 물 위를 직진하며 시각적으로 살짝 떠 있다(그림자는 지면 유지 → 부양감).
+- 적 종류: 잡몹 HP 1(기존 크기/속도), 강한 적 HP 2~3(더 큰 어두운 보라색, 약간 느림). 잡몹 스프라이트 4종(고블린/슬라임/스켈레톤/박쥐) 랜덤. **고블린은 좌측을 바라보도록 시트를 셀별 좌우 반전**(2026-06-30).
 - HP 0 → `GameOver`. 성배 `z=GridUtil.Rows - 1` 도달 → `Win`. 패배/승리 확정 시 성배·용사·적의 진행을 정지한다.
 
 ## 5. 씬 / 스크립트 구조
@@ -112,7 +113,7 @@ Game/
     StageSelect.gd       # 스테이지 카드 N장(SaveManager 해금 상태로 잠금/해제) → StageState.select() 후 Main.tscn
     GameManager.gd       # 상태(Playing/Win/Lose), 스테이지 난이도 적용, 적/통나무 스폰, 물 판정, HP/스코어/코인, 호위 NPC 소환/해제(_toggle_escort/_summon_escort/_dismiss_escort), 활성 영웅 교체(편집), 사운드·세이브 훅, 재시작
     GridUtil.gd          # 그리드↔월드 변환, 경계
-    LaneConfig.gd        # (신규) 레인 타입(잔디/강/길) 결정론 배치, 다리/익사/통나무 파라미터
+    LaneConfig.gd        # (신규) 레인 타입(잔디/강/길) 결정론 배치, 다리/익사/통나무 파라미터, 지상 적 강 우회 경로(river_between/ground_step)
     Board.gd             # (신규) 레인 타일(머티리얼별 MultiMesh 배칭, 잔디/흙길=솟은·함몰 박스, 강=흐르는 물 셰이더) + 다리 + 가장자리 소품(나무/덤불/바위/그루터기/상자/배럴/통나무더미) + 꽃 + 랜드마크(집/대장간/상점/울타리) + 계단·블록·파티클 포탈
     shaders/water.gdshader # (신규, 2026-06-28) GLES3-safe spatial. 월드 좌표 기반 seamless 파도+포말 발광. 강 타일 단일 배치
     MoveGuide.gd         # (신규, 2026-06-28) class_name MoveGuide. 플레이어 발밑 흰 하이라이트 박스 reticle(4변, 맥동). 시각 전용, GameManager가 attach(player)
@@ -121,10 +122,10 @@ Game/
     CharacterMesh.gd     # (신규) glbs/ 복셀 캐릭터를 타일 기준으로 정규화(고정 스케일+Idle 루프), pivot 래핑 로더
     Grail.gd             # 연속 전진, HP, 무적, Win/Death 신호 — 비주얼은 성배마차(몸체+캐노피+바퀴+발광 성배)만. 호위 동행은 Grail이 만들지 않고, GameManager가 카드 소환 시 마차에 attach(상시 동행 아님)
     Player.gd            # 4방향 grid hop(키 입력 트리거), 넉백 충돌, 통나무 탑승(ride)/익사 복귀(splash_reset). 메시=흰머리 기사 4방향 빌보드 스프라이트(gen/hero/, 방향별 텍스처 스왑), 없으면 영웅 glb(pivot) 폴백. rebuild_visual()로 라이브 교체
-    Enemy.gd             # 연속 직각 그리드 추적(스테이지 속도배수), 충돌 판정(1칸 넉백). 메시=일반몹→스프라이트 4종 랜덤(고블린 `gen/goblin/`은 higgsfield 생성 로우폴리 3D를 게임 카메라 부감(~35°) 각도로 렌더한 빌보드 시트, 2×2 호흡 idle) / 강한적→Boogeyman glb, 폴백=프리미티브
+    Enemy.gd             # 연속 직각 그리드 추적(스테이지 속도배수, 지상=LaneConfig.ground_step로 강은 다리 우회 / 박쥐=_flying 물 위 직진+부양), 충돌 판정(1칸 넉백). 메시=일반몹→스프라이트 4종 랜덤(고블린 `gen/goblin/`은 higgsfield 생성 로우폴리 3D를 게임 카메라 부감(~35°) 각도로 렌더한 빌보드 시트, 2×2 호흡 idle, 좌측 바라보게 좌우반전) / 강한적→Boogeyman glb, 폴백=프리미티브
     Hud.gd               # 목업 HUD: 상단(Guardian/HP바/스코어/BEST/코인) + 하단 영웅카드(포트레이트 `assets/portraits/<id>.png`(higgsfield 생성 로우폴리 카드아트)·없으면 역할아이콘 폴백, 탭=호위 NPC 소환/해제, 카드에 소환/호위 중 표식 → hero_summon_toggled) + 편집(코인 레벨업 + "선택"=활성 영웅 교체 hero_selected) + 스와이프/드래그. OS 이모지→노드 아이콘(Polygon2D 검/하트/지팡이, 드로운 금화)
     WindowFit.gd         # autoload: 데스크톱 창을 9:16으로 리사이즈(모바일/헤드리스 비활성)
-    LogicTests.gd        # GridUtil + LaneConfig + Log/강 + 적·기사 스프라이트 + 물셰이더/MoveGuide + 로스터/보드해시/HUD카드 헤드리스 셀프테스트, Tests.tscn으로 실행(33/33 PASS)
+    LogicTests.gd        # GridUtil + LaneConfig(강 우회 ground_step 포함) + Log/강 + 적·기사 스프라이트 + 물셰이더/MoveGuide + 로스터/보드해시/HUD카드 헤드리스 셀프테스트, Tests.tscn으로 실행(43/43 PASS)
 ```
 
 - **autoload 4종**(project.godot 순서): `SaveManager` → `StageState` → `AudioManager` → `WindowFit`. SaveManager를 먼저 둬 AudioManager가 사운드 설정을 읽을 수 있게 한다.

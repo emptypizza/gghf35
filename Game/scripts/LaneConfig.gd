@@ -49,3 +49,28 @@ static func river_dir(cz: int) -> int:
 # 강 레인의 통나무 속도(u/s): 레인마다 살짝 다르게.
 static func river_speed(cz: int) -> float:
 	return 1.0 + float(cz % 3) * 0.35
+
+# z0에서 z1로 가는 길에(현재 행 z0 제외) 강 행이 끼어 있는가.
+static func river_between(z0: int, z1: int) -> bool:
+	var lo := mini(z0, z1)
+	var hi := maxi(z0, z1)
+	for z in range(lo, hi + 1):
+		if z != z0 and is_water(z):
+			return true
+	return false
+
+# 지상 적의 한 칸 스텝. 성배로 가는 길을 강이 막으면 다리 칸(중앙 ±BRIDGE_HALF)으로
+# 우회해서 건넌다. 비행 적(bat)은 이 함수를 거치지 않고 step_toward로 물 위를 직진한다.
+static func ground_step(from: Vector2i, target: Vector2i) -> Vector2i:
+	var step := GridUtil.step_toward(from, target)
+	if step == Vector2i.ZERO:
+		return step
+	# 지금 물 위(다리)거나, 앞에 강이 있으면 다리로 건넌다.
+	if is_water(from.y) or river_between(from.y, target.y):
+		if not is_bridge_col(from.x):
+			return Vector2i(signi(bridge_center() - from.x), 0)  # 다리 열로 수평 우회
+		var zdir := signi(target.y - from.y)
+		if zdir == 0:
+			return step  # 같은 행의 다리 위 — 다리 칸(8..10) 안에서 수평 이동은 안전
+		return Vector2i(0, zdir)  # 다리 위에서 강을 가로지른다
+	return step
