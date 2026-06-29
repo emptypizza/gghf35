@@ -3,8 +3,8 @@ class_name GameConfig
 const DESIGN_WIDTH := 1080
 const DESIGN_HEIGHT := 1920
 
-const CAMERA_OFFSET := Vector3(0, 12, -8.5)
-const CAMERA_LOOK_AHEAD := 8.5
+const CAMERA_OFFSET := Vector3(0, 10.5, -10.5)
+const CAMERA_LOOK_AHEAD := 10.5
 const CAMERA_ORTHO_SIZE := 11.0
 const CAMERA_LERP_RATE := 5.0
 

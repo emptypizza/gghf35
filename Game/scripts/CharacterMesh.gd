@@ -109,8 +109,8 @@ static func _blob_texture() -> Texture2D:
 # 호출부가 캐릭터의 루트(hop/scale 안 받는 노드)에 add_child 해야 그림자가 바닥에 머문다.
 static func make_blob_shadow(radius: float = 0.42) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	var q := PlaneMesh.new()      # PlaneMesh 기본 법선 +Y → 바닥에 평평.
-	q.size = Vector2(radius * 2.0, radius * 1.6)  # 살짝 타원(원근감).
+	var q := PlaneMesh.new()      # PlaneMesh 기본 법선 +Y → 바닥에 평평. size=(폭 X, 길이 Z).
+	q.size = Vector2(radius * 2.0, radius * 2.6)  # 태양 방향으로 길쭉하게(원근감 + 몸통 밑 가림 방지).
 	mi.mesh = q
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = _blob_texture()
@@ -119,7 +119,14 @@ static func make_blob_shadow(radius: float = 0.42) -> MeshInstance3D:
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED  # 바닥 데칼이라 깊이 미기록(z-fight 방지).
 	mi.material_override = m
-	mi.position.y = 0.03
+	# 실루엣 그림자(make_sprite_shadow)와 같은 태양 수평 방향으로 드리운다 → glb(Boogeyman 등)도
+	# 몸통 바로 밑에 숨지 않고 옆으로 그림자가 읽혀, 스프라이트 적과 그림자 연출이 일관된다.
+	var h := Vector3(sun_dir.x, 0.0, sun_dir.z)
+	if h.length_squared() < 0.0001:
+		h = Vector3(0.4, 0.0, -0.5)
+	h = h.normalized()
+	mi.rotation = Vector3(0.0, atan2(h.x, h.z), 0.0)  # 긴 축(local +Z)을 태양 수평 방향에 정렬(평면은 바닥 유지).
+	mi.position = h * (radius * 0.7) + Vector3(0.0, 0.03, 0.0)  # 발밑에서 태양 진행 방향으로 살짝 빼 가림 방지.
 	return mi
 
 # 실루엣 그림자: 캐릭터의 (빌보드)텍스처를 바닥에 눕혀 검게 투영한 평면 스프라이트.
