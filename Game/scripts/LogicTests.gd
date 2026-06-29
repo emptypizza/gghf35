@@ -94,15 +94,14 @@ func _ready() -> void:
 	_check("board-hash-deterministic",
 		Board._hash2(3, 7) == Board._hash2(3, 7) and Board._hash2(3, 7) != Board._hash2(4, 7))
 
-	# HUD: 영웅 카드가 항상 로스터 수만큼 생성되는지
+	# HUD: 상단 점수 HUD만 남기고 하단/중앙 GUI는 생성하지 않는다.
 	var hud := Hud.new()
 	add_child(hud)
-	_check("hud-hero-cards", hud.hero_card_count() == HeroRoster.count())
-	_check("hud-generated-frame", hud.has_generated_frame())
+	_check("hud-top-only", hud.hero_card_count() == 0 and not hud.has_generated_frame())
 	hud.set_summoned({0: true, 2: true})
-	_check("hud-summon-state", hud.summoned_count() == 2)
+	_check("hud-summon-state-api", hud.summoned_count() == 2)
 	hud.show_result("TEST", Color.WHITE, 7, 3, 9)
-	_check("hud-result-details", hud.result_visible() and hud.result_summary_text().contains("거리 7") and hud.result_summary_text().contains("코인 3"))
+	_check("hud-result-suppressed", not hud.result_visible() and hud.result_summary_text().contains("거리 7"))
 	hud.free()
 
 	# Refactor helpers: central config, gesture resolver, enemy spawn fallback, water helper.

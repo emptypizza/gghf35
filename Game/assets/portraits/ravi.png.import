@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bnwnitdvc623r"
-path="res://.godot/imported/690929523_1398332985658032_6338790732943728929_n.jpg-4f3dbd86af90c562886fb4b8203060ca.ctex"
+uid="uid://vtehcj4cbm1n"
+path="res://.godot/imported/ravi.png-470cb7116b33afa08864aacb0f3d7e21.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://scripts/690929523_1398332985658032_6338790732943728929_n.jpg"
-dest_files=["res://.godot/imported/690929523_1398332985658032_6338790732943728929_n.jpg-4f3dbd86af90c562886fb4b8203060ca.ctex"]
+source_file="res://assets/portraits/ravi.png"
+dest_files=["res://.godot/imported/ravi.png-470cb7116b33afa08864aacb0f3d7e21.ctex"]
 
 [params]
 

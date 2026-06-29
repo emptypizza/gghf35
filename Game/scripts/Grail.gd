@@ -3,11 +3,11 @@ extends Node3D
 
 signal reached_goal
 signal died
-signal health_changed(hp: int, max_hp: int)
+signal health_changed(hp: float, max_hp: int)
 
 var cx: int = GridUtil.COLS / 2
 var max_hp: int = 5
-var hp: int = 0
+var hp: float = 0.0   # 소수 HP — 물 익사 점진 드레인이 바를 부드럽게 깎게 한다(적 피격은 1.0씩).
 var _invincible: float = 0.0
 var _body: Node3D            # bob/무적 깜빡임 대상 (마차 전체)
 var _wheels: Array[Node3D] = []
@@ -197,12 +197,22 @@ func _process(delta: float) -> void:
 	position += Vector3(0, 0, FORWARD_SPEED * delta)
 
 func take_damage() -> bool:
-	# 실제로 피해를 입혔으면 true, 무적이라 무시했으면 false.
+	# 적 피격: 1.0포인트 깎고 1초 무적. 실제로 피해를 입혔으면 true, 무적이라 무시했으면 false.
 	if _invincible > 0.0:
 		return false
-	hp -= 1
+	hp = maxf(0.0, hp - 1.0)
 	_invincible = 1.0
 	health_changed.emit(hp, max_hp)
-	if hp <= 0:
+	if hp <= 0.0:
+		died.emit()
+	return true
+
+# 물 익사 점진 피해(무적과 무관, 매 프레임 amount만큼 부드럽게 깎임). 실제로 깎였으면 true.
+func drain(amount: float) -> bool:
+	if hp <= 0.0 or amount <= 0.0:
+		return false
+	hp = maxf(0.0, hp - amount)
+	health_changed.emit(hp, max_hp)
+	if hp <= 0.0:
 		died.emit()
 	return true

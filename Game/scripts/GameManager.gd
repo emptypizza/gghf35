@@ -16,6 +16,15 @@ var _enemy_spawner := EnemySpawner.new()
 var _hud: Hud
 var _camera: Camera3D
 
+# 물 익사 점진 피해: 플레이어가 물에 잠겨 있는 동안 호위(Grail) HP를 초당 조금씩 깎고(좌상단 HP 바가
+# 부드럽게 줄어든다), 일정 시간 계속 잠겨 있으면 안전한 행으로 자동 구조해 즉사를 막는다.
+const WATER_DROWN_DPS := 1.0          # 잠겨 있는 동안 초당 깎이는 HP(max_hp=5 기준 약 1.2초당 1칸)
+const WATER_RESCUE_DELAY := 1.2       # 이만큼 연속 잠기면 안전 행으로 구조
+const WATER_SPLASH_INTERVAL := 0.45   # 첨벙 연출/사운드 주기(매 프레임 스팸 방지)
+var _drown_timer: float = 0.0
+var _splash_fx_timer: float = 0.0
+var _drowning_frame: bool = false     # 이번 프레임에 익사 판정이 났는지(아니면 타이머 리셋)
+
 # FX용 캐시 리소스(끊김 완화): 적 처치/익사 이펙트가 매번 Mesh/Material을 새로 만들면
 # 전투가 격해질 때 할당·셰이더 변형 컴파일이 몰려 프레임이 튄다. 1회 만들어 재사용한다.
 # (폭발 플래시의 발광 머티리얼만 트윈 애니메이션 때문에 인스턴스별로 둔다.)
@@ -117,7 +126,7 @@ func _dismiss_escort(index: int) -> void:
 	_escorts.erase(index)
 	if not is_instance_valid(pivot):
 		return
-	AudioManager.sfx("button")
+	AudioManager.sfx("swipe")  # 거둠 전용 whoosh(탭 람다의 "button"과 중복 제거 + 소환 "power_up"과 대칭)
 	var tw := create_tween()
 	tw.tween_property(pivot, "scale", Vector3.ZERO, 0.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.tween_callback(pivot.queue_free)
@@ -299,7 +308,11 @@ func _process(delta: float) -> void:
 		return
 
 	CameraRig.update(_camera, _grail, _player, delta)
+	_drowning_frame = false
 	WaterResolver.update(_player, _logs, delta, _drown_player)
+	if not _drowning_frame:
+		_drown_timer = 0.0          # 물 밖으로 나오면 잠김 타이머·첨벙 주기 리셋
+		_splash_fx_timer = 0.0
 	_update_progress_hud()
 
 	var spawned := _enemy_spawner.tick(delta, self, _grail, _enemies.size())
@@ -389,11 +402,23 @@ func _update_progress_hud() -> void:
 		_best = score
 	_hud.set_score(score, _best)
 
-func _drown_player(cz: int) -> void:
-	_spawn_splash_fx(_player.global_position)
-	AudioManager.sfx("splash")
-	var safe := WaterResolver.safe_row_below(cz)
-	_player.splash_reset(_player.cx, safe)
+func _drown_player(cz: int, delta: float) -> void:
+	# 물에 잠겨 있는 동안: 좌상단 호위(Grail) HP를 조금씩 부드럽게 깎는다.
+	_drowning_frame = true
+	_drown_timer += delta
+	_grail.drain(WATER_DROWN_DPS * delta)
+	# 첨벙 연출/사운드는 주기적으로만(첫 잠김 프레임엔 즉시).
+	_splash_fx_timer -= delta
+	if _splash_fx_timer <= 0.0:
+		_spawn_splash_fx(_player.global_position)
+		AudioManager.sfx("splash")
+		_splash_fx_timer = WATER_SPLASH_INTERVAL
+	# 너무 오래 잠겨 즉사하지 않게: 유예 시간 뒤 안전한 행으로 첨벙 구조.
+	if _drown_timer >= WATER_RESCUE_DELAY:
+		var safe := WaterResolver.safe_row_below(cz)
+		_player.splash_reset(_player.cx, safe)
+		_drown_timer = 0.0
+		_splash_fx_timer = 0.0
 
 func _spawn_splash_fx(pos: Vector3) -> void:
 	# 익사 첨벙: 파란 물방울이 위로 튀었다 떨어진다.

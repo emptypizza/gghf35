@@ -23,14 +23,14 @@ class Hero:
 		role_icon = d.get("icon", "sword")
 
 # 불변 정의(레벨은 세이브에서 주입). 인덱스 = 카드 순서.
-# portrait: 기존 GLB 렌더 PNG가 있으면 카드에 띄운다(라비=Test Ch 렌더). 없으면 역할 아이콘으로 폴백.
+# portrait: 카드 포트레이트 PNG(res://assets/portraits/<id>.png — higgsfield z_image 생성 로우폴리 카드아트, 영웅색 톤). 없거나 미존재면 역할 아이콘으로 폴백.
 const DEFS := [
 	{"id": "ravi", "name": "용병W", "color": Color(0.45, 0.62, 0.95), "glb": "res://scripts/glbs/Warrior 01.glb",
-		"portrait": "", "badge": Color(0.30, 0.45, 0.85), "icon": "sword"},
+		"portrait": "res://assets/portraits/ravi.png", "badge": Color(0.30, 0.45, 0.85), "icon": "sword"},
 	{"id": "sohee", "name": "용병S", "color": Color(0.95, 0.55, 0.72), "glb": "res://scripts/glbs/Healer 01.glb",
-		"portrait": "", "badge": Color(0.85, 0.35, 0.55), "icon": "heart"},
+		"portrait": "res://assets/portraits/sohee.png", "badge": Color(0.85, 0.35, 0.55), "icon": "heart"},
 	{"id": "aron", "name": "용병D", "color": Color(0.85, 0.45, 0.28), "glb": "res://scripts/glbs/Wizard 01.glb",
-		"portrait": "", "badge": Color(0.70, 0.40, 0.22), "icon": "staff"},
+		"portrait": "res://assets/portraits/aron.png", "badge": Color(0.70, 0.40, 0.22), "icon": "staff"},
 ]
 
 static func count() -> int:

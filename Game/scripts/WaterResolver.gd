@@ -13,9 +13,9 @@ static func update(player: Player, logs: Array, delta: float, drowned: Callable)
 	if carrier != null:
 		player.ride(carrier.drift_dx(delta))
 		if player.position.x < -BOARD_EDGE_PAD or player.position.x > float(GridUtil.COLS - 1) + BOARD_EDGE_PAD:
-			drowned.call(pcz)
+			drowned.call(pcz, delta)
 	else:
-		drowned.call(pcz)
+		drowned.call(pcz, delta)
 
 static func log_at(logs: Array, world_x: float, cz: int) -> Log:
 	for log in logs:

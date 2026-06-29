@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cnhwjprcg0t82"
-path="res://.godot/imported/691678663_1398332992324698_6974868743718308886_n.jpg-aec6aaf933c250ff85854f574ca3dc6b.ctex"
+uid="uid://cetc1i5vdeo1b"
+path="res://.godot/imported/sohee.png-6bf0ba4aa6d25b8828f0dbe6566d5c64.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://scripts/691678663_1398332992324698_6974868743718308886_n.jpg"
-dest_files=["res://.godot/imported/691678663_1398332992324698_6974868743718308886_n.jpg-aec6aaf933c250ff85854f574ca3dc6b.ctex"]
+source_file="res://assets/portraits/sohee.png"
+dest_files=["res://.godot/imported/sohee.png-6bf0ba4aa6d25b8828f0dbe6566d5c64.ctex"]
 
 [params]
 
