@@ -119,10 +119,10 @@ func _ready() -> void:
 	_check("board-hash-deterministic",
 		Board._hash2(3, 7) == Board._hash2(3, 7) and Board._hash2(3, 7) != Board._hash2(4, 7))
 
-	# HUD: 상단 점수 HUD만 남기고 하단/중앙 GUI는 생성하지 않는다.
+	# HUD: 상단 점수 HUD + 하단 영웅 소환 카드 3장. 중앙 GUI/전체 프레임은 여전히 생성하지 않는다.
 	var hud := Hud.new()
 	add_child(hud)
-	_check("hud-top-only", hud.hero_card_count() == 0 and not hud.has_generated_frame())
+	_check("hud-cards", hud.hero_card_count() == HeroRoster.count() and not hud.has_generated_frame())
 	hud.set_summoned({0: true, 2: true})
 	_check("hud-summon-state-api", hud.summoned_count() == 2)
 	hud.show_result("TEST", Color.WHITE, 7, 3, 9)

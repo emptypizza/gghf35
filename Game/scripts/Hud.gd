@@ -1,8 +1,10 @@
 class_name Hud
 extends CanvasLayer
 
-# 상단 점수 HUD만 남긴 최소 인게임 HUD.
-# 하단 카드, 편집 패널, 드래그 힌트, 결과 패널, 전체 프레임 장식은 생성하지 않는다.
+# 상단 점수 HUD + 하단 영웅 소환 카드 3장(TCG식).
+# 카드를 탭하면 그 영웅의 glb 호위가 성배 마차 옆에 소환된다(hero_summon_toggled → GameManager._toggle_escort).
+# 다시 탭하면 거둔다. 소환 중인 카드는 위로 솟아오르며 영웅색 테두리로 강조된다.
+# 편집 패널, 드래그 힌트, 결과 패널, 전체 프레임 장식은 여전히 생성하지 않는다.
 
 signal hop_requested(dir: Vector2i)
 signal retry_pressed
@@ -20,10 +22,19 @@ var _paused := false
 var _summoned: Dictionary = {}
 var _last_result_summary := ""
 
+# 하단 영웅 소환 카드 레이아웃(디자인 해상도 1080x1920 기준).
+const CARD_W := 300.0
+const CARD_H := 224.0
+const CARD_GAP := 34.0
+const CARD_RAISE := 18.0   # 소환 중인 카드가 위로 솟는 양
+const CARD_PAD := 12.0
+var _cards: Array = []      # 카드별 노드 묶음 {root, body, tag, color, index}
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_gesture.direction_resolved.connect(_on_gesture_direction)
 	_build_top_bar()
+	_build_bottom_cards()
 
 func _panel_style(bg: Color, radius: int, border_col: Color = Color(0, 0, 0, 0), border_w: int = 0) -> StyleBoxFlat:
 	return HudTheme.panel_style(bg, radius, border_col, border_w)
@@ -147,14 +158,160 @@ func _on_gesture_direction(dir: Vector2i, _glyph: String) -> void:
 func has_generated_frame() -> bool:
 	return false
 
-func refresh_hero_cards() -> void:
-	pass
+# 하단 영웅 카드 3장을 화면 아래 중앙에 깐다. HeroRoster 정의 순서 = 카드 순서.
+func _build_bottom_cards() -> void:
+	for c in _cards:
+		var r = c.get("root")
+		if is_instance_valid(r):
+			r.queue_free()
+	_cards.clear()
+	var heroes := HeroRoster.all()
+	var n := heroes.size()
+	if n == 0:
+		return
+	var safe := GameConfig.safe_margins()
+	var bottom_margin := float(safe["bottom"])
+	var total_w := float(n) * CARD_W + float(n - 1) * CARD_GAP
+	var start_x := (float(GameConfig.DESIGN_WIDTH) - total_w) * 0.5
+	# 카드의 바닥을 하단 안전여백에 고정. root는 솟는 높이만큼 더 높다(위로 솟을 공간).
+	var base_y := float(GameConfig.DESIGN_HEIGHT) - bottom_margin - (CARD_H + CARD_RAISE)
+	for i in n:
+		var pos := Vector2(start_x + float(i) * (CARD_W + CARD_GAP), base_y)
+		var card := _build_card(heroes[i], i, pos)
+		add_child(card["root"])
+		_cards.append(card)
+	_apply_summoned_states()
 
+# 카드 1장: 포트레이트(없으면 역할 아이콘) + 이름 + 레벨 배지 + "출전중" 태그 + 전체 탭 버튼.
+func _build_card(hero, index: int, pos: Vector2) -> Dictionary:
+	var root := Control.new()
+	root.position = pos
+	root.size = Vector2(CARD_W, CARD_H + CARD_RAISE)
+	root.custom_minimum_size = root.size
+
+	var body := Panel.new()
+	body.size = Vector2(CARD_W, CARD_H)
+	body.position = Vector2(0, CARD_RAISE)  # 평소엔 아래에, 소환되면 y=0으로 솟는다.
+	body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.add_theme_stylebox_override("panel", _card_style(hero.color, false))
+	root.add_child(body)
+
+	var port_h := 150.0
+	var portrait := _build_portrait(hero, Vector2(CARD_PAD, CARD_PAD), Vector2(CARD_W - 2.0 * CARD_PAD, port_h))
+	body.add_child(portrait)
+
+	var name_label := _label(hero.name, 34, Color(0.98, 0.99, 0.95))
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_label.position = Vector2(0, CARD_PAD + port_h + 2.0)
+	name_label.size = Vector2(CARD_W, 44)
+	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.add_child(name_label)
+
+	# 레벨 배지(좌상단 원형 + Lv N).
+	var badge := Control.new()
+	badge.position = Vector2(CARD_PAD + 2.0, CARD_PAD + 2.0)
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.add_child(HudTheme.disc(24, 24, 26, hero.badge_color))
+	badge.add_child(HudTheme.disc(24, 24, 21, hero.badge_color.lightened(0.18)))
+	var lv := HudTheme.label("Lv%d" % hero.level, 22, Color(1, 1, 1), 6)
+	lv.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lv.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lv.position = Vector2(0, 7)
+	lv.size = Vector2(48, 34)
+	lv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.add_child(lv)
+	body.add_child(badge)
+
+	# "출전중" 태그(우상단, 소환 시에만 표시).
+	var tag := Panel.new()
+	tag.position = Vector2(CARD_W - 112.0, CARD_PAD + 4.0)
+	tag.size = Vector2(100, 36)
+	tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tag.add_theme_stylebox_override("panel", _panel_style(hero.color.lightened(0.28), 12))
+	tag.visible = false
+	var tag_label := HudTheme.label("출전중", 22, Color(0.12, 0.14, 0.10), 0)
+	tag_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tag_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	tag_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	tag_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tag.add_child(tag_label)
+	body.add_child(tag)
+
+	# 카드 전체를 덮는 투명 탭 버튼(GUI 입력이 _unhandled_input보다 먼저 소비 → hop 오발 없음).
+	var btn := Button.new()
+	btn.flat = true
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.size = root.size
+	btn.custom_minimum_size = root.size
+	var empty := StyleBoxEmpty.new()
+	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
+		btn.add_theme_stylebox_override(st, empty)
+	btn.pressed.connect(func() -> void:
+		AudioManager.sfx("button")
+		hero_summon_toggled.emit(index))
+	root.add_child(btn)
+
+	return {"root": root, "body": body, "tag": tag, "color": hero.color, "index": index}
+
+# 포트레이트 holder: 영웅색 진한 배경 + (있으면)포트레이트 PNG, 없으면 역할 아이콘 벡터.
+func _build_portrait(hero, pos: Vector2, dim: Vector2) -> Control:
+	var holder := Control.new()
+	holder.position = pos
+	holder.size = dim
+	holder.clip_contents = true
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg := Panel.new()
+	bg.size = dim
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.add_theme_stylebox_override("panel", _panel_style(hero.color.darkened(0.55), 14))
+	holder.add_child(bg)
+	if hero.portrait_path != "" and ResourceLoader.exists(hero.portrait_path):
+		var tex = load(hero.portrait_path)
+		if tex is Texture2D:
+			var tr := TextureRect.new()
+			tr.texture = tex
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr.size = dim
+			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			holder.add_child(tr)
+			return holder
+	var icon := HudTheme.role_icon(hero.role_icon, 56.0)
+	icon.position = dim * 0.5
+	holder.add_child(icon)
+	return holder
+
+# 카드 배경 스타일: 소환 중이면 밝은 영웅색 테두리(굵게), 평소엔 어둡고 가는 테두리.
+func _card_style(color: Color, summoned: bool) -> StyleBoxFlat:
+	if summoned:
+		return _panel_style(color.darkened(0.20), 20, color.lightened(0.40), 6)
+	return _panel_style(color.darkened(0.42), 20, color.darkened(0.05), 3)
+
+func _apply_card_state(card: Dictionary, summoned: bool) -> void:
+	var body: Panel = card["body"]
+	if not is_instance_valid(body):
+		return
+	body.add_theme_stylebox_override("panel", _card_style(card["color"], summoned))
+	body.position.y = 0.0 if summoned else CARD_RAISE
+	var tag = card["tag"]
+	if is_instance_valid(tag):
+		tag.visible = summoned
+
+func _apply_summoned_states() -> void:
+	for card in _cards:
+		_apply_card_state(card, _summoned.has(card["index"]))
+
+# 활성 영웅 변경 등으로 카드(레벨/포트레이트)를 다시 그린다. 소환 강조 상태는 _summoned로 복원.
+func refresh_hero_cards() -> void:
+	_build_bottom_cards()
+
+# GameManager가 현재 살아있는 호위 집합({index: true})을 통보 → 카드 강조 동기화.
 func set_summoned(summoned: Dictionary) -> void:
 	_summoned = summoned.duplicate()
+	_apply_summoned_states()
 
 func hero_card_count() -> int:
-	return 0
+	return _cards.size()
 
 func summoned_count() -> int:
 	return _summoned.size()
