@@ -44,7 +44,7 @@ created: 2026-06-14
 
 - 4방향 그리드 보드 위에서 **자동 전진하는 성배마차(馬車)** 를 **검 든 용사**가 호위한다.
 - 보드는 **레인 밴드**(잔디 / 파란 강 / 흙길)로 구성. 강은 통나무 다리(중앙)로 안전 횡단하거나,
-  떠다니는 통나무에 올라타 건넌다(Crossy Road/Frogger식). 다리 밖 물에 빠지면 **익사**(잠긴 동안 좌상단 호위 HP가 조금씩 감소 → 잠시 후 첨벙 자동 복귀).
+  떠다니는 통나무에 올라타 건넌다(Crossy Road/Frogger식). 다리 밖 물에 빠지면 **익사**(잠긴 동안 좌상단 호위 HP가 조금씩 감소 → 곧 물에 들어오기 직전 밟던 땅으로 첨벙 넉백).
 - 짐승 적들이 성배로 추격해 오고, 용사가 몸으로 받아쳐(용사·적 양쪽 **1칸 상호 넉백** + 적 기절) 막는다.
 - **클리어**: 성배마차가 끝 행의 **빛나는 포탈**에 도달.
 - **게임오버**: 성배 HP 0.
@@ -94,11 +94,15 @@ created: 2026-06-14
 - 용사가 매 프레임 자기 셀이 `is_drown_cell`이고 hop 중이 아니면:
   - 그 행의 통나무(`Log`) 중 용사 x를 덮는 것이 있으면 → **탑승**(통나무 드리프트만큼 x로 실려 이동).
     실려서 보드 밖으로 나가면 익사.
-  - 없으면 → **익사(점진 피해)**: 물에 잠겨 있는 동안 좌상단 호위(성배) HP가 초당 `WATER_DROWN_DPS(=1.0)`만큼
-    **조금씩 깎인다**(소수 HP라 HP 바가 부드럽게 줄어듦). `WATER_RESCUE_DELAY(=1.2s)` 이상 연속 잠기면 현재 행
-    아래의 가장 가까운 비-강 행으로 첨벙 자동 복귀(`splash_reset`)해 즉사를 막는다. 드레인으로 HP가 0이 되면 패배.
-    `GameManager._drown_player(cz, delta)` → `Grail.drain(amount)`(무적 무관) → `health_changed` → HUD HP 바.
-    (이전: 즉시 복귀·HP 손실 없음 → 2026-06-30 점진 피해로 변경.)
+  - 없으면 → **익사(점진 피해 + 직전 땅으로 넉백)**: 물에 잠긴 동안 좌상단 호위(성배) HP가 초당
+    `WATER_DROWN_DPS(=1.0)`만큼 **조금씩 깎이고**(소수 HP라 HP 바가 부드럽게 줄어듦), `WATER_RESCUE_DELAY(=0.5s)`만큼
+    잠기면 **물에 들어오기 직전 밟고 있던 땅(`_player_last_safe`)으로 첨벙 넉백**(`splash_reset`)된다 — 빠진 자리에서
+    앞이 아니라 **왔던 땅으로 튕겨 나간다**. `_player_last_safe`는 `GameManager._process`가 매 프레임 `not
+    is_drown_cell`일 때만 갱신해, 익사 칸에 있는 동안엔 "물 들어오기 전 안전 셀(땅·다리)"이 보존된다. 드레인으로
+    HP가 0이 되면 패배. `GameManager._drown_player(_cz, delta)` → `Grail.drain(amount)`(무적 무관) → `health_changed`
+    → HUD HP 바.
+    (이전: 즉시 복귀·HP 손실 없음 → 2026-06-30 점진 피해 → **2026-06-30 직전 땅으로 넉백**(가장 가까운 비-강 행
+    복귀에서 변경). 넉백 대상은 다리 칸도 포함하는 "직전 비-익사 셀"이라, 다리에서 옆 물로 빠지면 그 다리 칸으로 되돌아온다.)
 - 성배마차는 물 면역(마법 호위 대상, 다리로 강을 건넌다). 물/통나무 익사는 **용사 전용 위험**(익사 시 호위 HP 점진 감소).
 - **적의 강 횡단**(2026-06-30): 지상 적은 더 이상 물 위를 직진하지 않는다. 앞에 강이 끼면(`river_between`) 다리 열(중앙 ±`BRIDGE_HALF`)로 수평 우회한 뒤 다리 위에서 강을 건넌다(`LaneConfig.ground_step`). 다리 위 같은 행에서의 좌우 이동은 진동 없이 수평 스텝으로 처리. **박쥐(`gen/bat/`)만 비행(`_flying`)** — 물 위를 직진하며 시각적으로 살짝 떠 있다(그림자는 지면 유지 → 부양감).
 - 적 종류: 잡몹 HP 1(기존 크기/속도), 강한 적 HP 2~3(더 큰 어두운 보라색, 약간 느림). 잡몹 스프라이트 4종(고블린/슬라임/스켈레톤/박쥐) 랜덤. **고블린은 좌측을 바라보도록 시트를 셀별 좌우 반전**(2026-06-30).
@@ -237,7 +241,7 @@ Game/
 - **`mokup1.png` 비주얼 고퀄리티 패스(2026-06-28, Godot 엔진 전용)** — 외부 생성 없이 Godot 노드/셰이더/리소스만으로:
   흐르는 강 셰이더(`shaders/water.gdshader`), 잔디·흙길 타일 박스 입체화(솟음/함몰), 라이팅 강화(채도·블룸 + 채움광),
   발밑 블롭 그림자, 이동 가이드 reticle(`MoveGuide.gd`), 숲·꽃 밀도 상향. **L/R 스프라이트 반전 버그 수정**
-  (`knight_left/right.png` 콘텐츠 스왑). `LogicTests`에 `water-shader-loads`·`moveguide-builds` 추가(33/33 PASS).
+  (`knight_left/right.png` 콘텐츠 스왑). `LogicTests`에 `water-shader-loads`·`moveguide-builds` 추가(당시 33개 → 현재 43/43 PASS).
   계획서: `260628-mokup1-visual-upgrade/plan.md`.
 - **날씨 톤 완화 + 실루엣 그림자(2026-06-28)** — 과하게 쨍한 라이팅을 자연스러운 오후 햇살로 낮추고
   (채도·노출·블룸·앰비언트↓, 태양광 1.0, SSAO 접지 음영 추가), **모든 캐릭터에 그림자 부여**:
@@ -264,9 +268,9 @@ Game/
 ## 9. 검증 환경 (참고)
 
 - 엔진 **Godot 4.7** (`4.7.stable.mono`). GDScript 프로젝트라 **.NET / DOTNET_ROOT 불필요**(mono 빌드라도 C# 없이 구동).
-- 헤드리스 셀프테스트 `Tests.tscn` **33/33 PASS** 확인됨(GridUtil + LaneConfig + Log/강 + 적·기사 스프라이트
-  + 물셰이더 로드 + MoveGuide 빌드 + 로스터 데이터 + 보드해시 결정성 + HUD 카드 생성,
-  `godot --headless --path Game res://Tests.tscn`).
+- 헤드리스 셀프테스트 `Tests.tscn` **43/43 PASS** 확인됨(GridUtil + LaneConfig(강 우회 ground_step) + Log/강
+  + 물 익사→직전 땅 넉백(`water-knockback-last-safe`) + 적·기사 스프라이트 + 물셰이더 로드 + MoveGuide 빌드
+  + 로스터 데이터 + 보드해시 결정성 + HUD 카드 + gesture/spawn-fallback 등, `godot --headless --path Game res://Tests.tscn`).
 - 메인 게임 헤드리스 구동 정상 확인됨(`godot --headless --path Game res://Main.tscn --quit-after 400`, exit 0, 스크립트/파스 에러 0). Title/StageSelect도 에러 0.
 - 신규 class_name(`MenuUI`/`MoveGuide`) 추가 시 글로벌 클래스 캐시가 비면 파스 에러가 날 수 있으니 단일 씬 헤드리스 실행 전에 `godot --headless --path Game --import`로 캐시를 갱신한다.
 - 비주얼/손맛(레인·강·포탈·마차·HUD·사운드)은 에디터 F5로 확인.

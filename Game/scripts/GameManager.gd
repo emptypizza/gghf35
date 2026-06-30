@@ -16,14 +16,16 @@ var _enemy_spawner := EnemySpawner.new()
 var _hud: Hud
 var _camera: Camera3D
 
-# 물 익사 점진 피해: 플레이어가 물에 잠겨 있는 동안 호위(Grail) HP를 초당 조금씩 깎고(좌상단 HP 바가
-# 부드럽게 줄어든다), 일정 시간 계속 잠겨 있으면 안전한 행으로 자동 구조해 즉사를 막는다.
-const WATER_DROWN_DPS := 1.0          # 잠겨 있는 동안 초당 깎이는 HP(max_hp=5 기준 약 1.2초당 1칸)
-const WATER_RESCUE_DELAY := 1.2       # 이만큼 연속 잠기면 안전 행으로 구조
+# 물 익사 점진 피해 + 땅으로 넉백: 플레이어가 물에 잠겨 있는 동안 호위(Grail) HP를 초당 조금씩 깎고
+# (좌상단 HP 바가 부드럽게 줄어든다), 짧게 잠기면 곧바로 "물에 들어오기 직전 밟고 있던 땅"으로
+# 넉백(첨벙 모션)시켜 되돌린다 → 빠진 자리에서 앞이 아니라 왔던 땅으로 튕겨 나간다.
+const WATER_DROWN_DPS := 1.0          # 잠겨 있는 동안 초당 깎이는 HP(약 1초당 1칸)
+const WATER_RESCUE_DELAY := 0.5       # 이만큼 잠기면(짧게 피해 입고) 직전 땅으로 넉백
 const WATER_SPLASH_INTERVAL := 0.45   # 첨벙 연출/사운드 주기(매 프레임 스팸 방지)
 var _drown_timer: float = 0.0
 var _splash_fx_timer: float = 0.0
 var _drowning_frame: bool = false     # 이번 프레임에 익사 판정이 났는지(아니면 타이머 리셋)
+var _player_last_safe: Vector2i = Vector2i.ZERO  # 물에 빠지기 직전 마지막으로 밟고 있던 안전 셀(땅·다리)
 
 # FX용 캐시 리소스(끊김 완화): 적 처치/익사 이펙트가 매번 Mesh/Material을 새로 만들면
 # 전투가 격해질 때 할당·셰이더 변형 컴파일이 몰려 프레임이 튄다. 1회 만들어 재사용한다.
@@ -62,6 +64,7 @@ func _spawn_actors() -> void:
 
 	_player = Player.new()
 	add_child(_player)
+	_player_last_safe = Vector2i(_player.cx, _player.cz)  # 시작 셀(땅)을 직전 안전 셀로 초기화
 
 	# 발밑 이동 가이드 reticle(시각 전용, 플레이어를 따라간다).
 	var guide := MoveGuide.new()
@@ -313,6 +316,10 @@ func _process(delta: float) -> void:
 	if not _drowning_frame:
 		_drown_timer = 0.0          # 물 밖으로 나오면 잠김 타이머·첨벙 주기 리셋
 		_splash_fx_timer = 0.0
+	# 물에 빠지기 직전 마지막으로 밟고 있던 안전 셀(땅·다리)을 기억 → 익사 시 그 칸으로 넉백.
+	# 익사 칸(다리 밖 강물)에 있는 동안엔 갱신하지 않아 "물 들어오기 전 땅"이 보존된다.
+	if not LaneConfig.is_drown_cell(_player.cx, _player.cz):
+		_player_last_safe = Vector2i(_player.cx, _player.cz)
 	_update_progress_hud()
 
 	var spawned := _enemy_spawner.tick(delta, self, _grail, _enemies.size())
@@ -402,7 +409,7 @@ func _update_progress_hud() -> void:
 		_best = score
 	_hud.set_score(score, _best)
 
-func _drown_player(cz: int, delta: float) -> void:
+func _drown_player(_cz: int, delta: float) -> void:
 	# 물에 잠겨 있는 동안: 좌상단 호위(Grail) HP를 조금씩 부드럽게 깎는다.
 	_drowning_frame = true
 	_drown_timer += delta
@@ -413,10 +420,10 @@ func _drown_player(cz: int, delta: float) -> void:
 		_spawn_splash_fx(_player.global_position)
 		AudioManager.sfx("splash")
 		_splash_fx_timer = WATER_SPLASH_INTERVAL
-	# 너무 오래 잠겨 즉사하지 않게: 유예 시간 뒤 안전한 행으로 첨벙 구조.
+	# 짧게 피해를 입은 뒤, 물에 들어오기 직전 밟고 있던 땅으로 넉백(첨벙 모션)시킨다.
+	# _player_last_safe 는 익사 칸 진입 직전의 안전 셀이라, 빠진 자리에서 왔던 땅으로 튕겨 나간다.
 	if _drown_timer >= WATER_RESCUE_DELAY:
-		var safe := WaterResolver.safe_row_below(cz)
-		_player.splash_reset(_player.cx, safe)
+		_player.splash_reset(_player_last_safe.x, _player_last_safe.y)
 		_drown_timer = 0.0
 		_splash_fx_timer = 0.0
 

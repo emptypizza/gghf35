@@ -22,9 +22,3 @@ static func log_at(logs: Array, world_x: float, cz: int) -> Log:
 		if is_instance_valid(log) and log.cz == cz and log.covers_x(world_x):
 			return log
 	return null
-
-static func safe_row_below(cz: int) -> int:
-	for z in range(cz - 1, -1, -1):
-		if not LaneConfig.is_water(z):
-			return z
-	return 0

@@ -137,7 +137,19 @@ func _ready() -> void:
 	_check("gesture-resolver", tap["dir"] == Vector2i(0, 1) and swipe_right["dir"] == Vector2i(-1, 0))
 	var fallback := EnemySpawner.fallback_spawn_cell(Vector2i(GridUtil.COLS / 2, 0))
 	_check("enemy-spawner-fallback", absi(fallback.x - GridUtil.COLS / 2) + absi(fallback.y - 0) >= GameConfig.ENEMY_MIN_SPAWN_DISTANCE)
-	_check("water-safe-row", WaterResolver.safe_row_below(6) == 5)
+	# water-knockback: 익사 직전 '마지막 안전 셀'(GameManager._player_last_safe) 추적은 직전 비-익사
+	# 셀을 남겨야 한다(다리 포함). GameManager._process의 기록 규칙(not is_drown_cell일 때만 갱신)을 재현.
+	var kbc := LaneConfig.bridge_center()
+	var kseq: Array[Vector2i] = [Vector2i(kbc, 5), Vector2i(kbc, 6), Vector2i(2, 6)]  # 땅 → 다리(강행·안전) → 강물(익사)
+	var klast: Vector2i = kseq[0]
+	for kc in kseq:
+		if not LaneConfig.is_drown_cell(kc.x, kc.y):
+			klast = kc
+	# 강물(익사 칸) 진입 시 넉백 목적지는 '직전 다리 칸'이어야 한다(아래 행 복귀가 아니라 왔던 안전 셀).
+	_check("water-knockback-last-safe",
+		klast == Vector2i(kbc, 6)
+		and not LaneConfig.is_drown_cell(klast.x, klast.y)
+		and LaneConfig.is_water(klast.y))
 
 	print("[selftest] ALL PASS" if _fail == 0 else "[selftest] %d FAIL" % _fail)
 	get_tree().quit(0 if _fail == 0 else 1)
