@@ -18,12 +18,36 @@ var _cell: Vector2i
 var _target_pos: Vector3
 var _has_target := false
 var _flying := false         # bat 등 비행 적: 물 위를 직진(우회 안 함). 지상 적은 다리로 우회.
+var _bob := false            # 정적 glb(애니 없음)일 때만 절차적 bob/breathing으로 생동감 부여.
+var _base_y := 0.0           # glb 몸통 기준 높이(비행 적은 띄움). bob는 이 값 주위로 진동.
 
-# 적 메시: 일반 몬스터(잡몹)=고블린 스프라이트(sprite-forge), 강한 적=Boogeyman glb(크고 느림).
-# 둘 다 없으면 프리미티브 박스로 폴백. (Crow glb는 GameManager에서 마차 호위 동료로 사용)
+# 적 메시 우선순위(일반 몹): ① 몬스터 glb(있으면) → ② 스프라이트 시트 → ③ 프리미티브 박스.
+# 강한 적은 Boogeyman glb(크고 느림). (Crow glb는 GameManager에서 마차 호위 동료로 사용)
 const ENEMY_STRONG_GLB := "res://scripts/glbs/Boogeyman 01.glb"
 const STRONG_HEIGHT := 1.6
 const MODEL_YAW_OFFSET := PI
+
+# 일반 몬스터 glb 후보(sam_3_3d 등 image→3D 산출 정적 메시). 빌보드 스프라이트와 달리 3D라
+# 이동 방향으로 회전(_process)해 "방향별" 외형이 자연스럽게 나온다. 애니가 없는 정적 메시는
+# _process에서 절차적 bob/breathing으로 생동감을 준다. 파일이 있는 것만 골라 쓰고, 하나도
+# 없으면 스프라이트로 폴백 → glb를 glbs/에 떨궈 넣기만 하면 자동 활성화(Enemy.gd 무수정).
+# native 높이는 glb마다 제각각이라 CharacterMesh.NATIVE_HEIGHT에 실측값을 등록해야 한다.
+const NORMAL_GLBS := [
+	{"glb": "res://scripts/glbs/goblin.glb", "height": 1.15, "flying": false},
+	{"glb": "res://scripts/glbs/slime.glb", "height": 0.9, "flying": false},
+	{"glb": "res://scripts/glbs/skeleton.glb", "height": 1.25, "flying": false},
+	{"glb": "res://scripts/glbs/bat.glb", "height": 0.8, "flying": true},
+]
+const FLYING_GLB_Y := 1.0  # 비행 glb 몸통 기준 높이(그림자는 지면 유지 → 부양감).
+
+# 재활용 폴백: AI 몬스터 glb가 아직 없을 때 지상 잡몹은 보유 Boogeyman glb를 작게 써서 "방향별 3D"를
+# 지금 당장 만족시킨다(강한 적 1.6보다 작은 1.1 → 강·약 구분 유지). Crow=동료, Warrior=주인공,
+# Wizard/Healer=영웅이라 적으로 재활용 시 혼동 → Boogeyman만 안전. AI glb가 glbs/에 들어오면
+# NORMAL_GLBS 분기가 우선이라 자동으로 그쪽으로 업그레이드된다.
+const REUSE_GROUND_GLB := "res://scripts/glbs/Boogeyman 01.glb"
+const REUSE_GROUND_HEIGHT := 1.1
+const BAT_SHEET := "res://scripts/gen/bat/sheet-transparent.png"
+const FLYING_REUSE_CHANCE := 0.3  # 재활용 모드에서 비행 잡몹(bat 스프라이트) 비율(물 위 직진 + 다양성 유지).
 
 # generate2dsprite 파이프라인으로 만든 일반 몬스터 스프라이트 시트들(2x2 idle 빌보드).
 # 존재하는 것 중 하나를 랜덤으로 골라 써서 잡몹 종류에 변화를 준다. 하나도 없으면 프리미티브 폴백.
@@ -50,12 +74,50 @@ func _ready() -> void:
 func _build_visual() -> void:
 	var is_strong := hp >= 2
 	speed = 1.4 if is_strong else 1.6
-	# 강한 적만 Boogeyman 3D 메시. 일반 몬스터는 고블린 스프라이트로.
+	# 강한 적: Boogeyman 3D 메시(애니 보유).
 	if is_strong and _build_glb():
 		return
-	if _build_sprite(is_strong):
+	# 일반 몹: 몬스터 glb(있으면) → 비행 bat 스프라이트(재활용) → 스프라이트 → 프리미티브.
+	if not is_strong and _build_normal_glb():
+		return
+	# 여기 도달: 강한적 glb 실패, 또는 일반몹이 비행(bat)으로 결정됨 → 스프라이트.
+	# 일반몹이면 비행 bat 시트를 우선(재활용 모드의 비행 잡몹). 없으면 랜덤.
+	if _build_sprite(is_strong, "" if is_strong else BAT_SHEET):
 		return
 	_build_primitive(is_strong)
+
+# 일반 몹 메시: ① 생성된 AI 몬스터 glb(디스크에 있으면) 우선 → ② 재활용 폴백(지상=작은 Boogeyman
+# glb, 비행은 false 반환 → 호출부가 bat 스프라이트). _model이 세팅되면 _process가 이동 방향으로
+# 회전시킨다(방향별). 정적 메시(애니 없음)면 _bob=true로 _process가 절차적 bob/breathing을 준다.
+func _build_normal_glb() -> bool:
+	var avail: Array = []
+	for m in NORMAL_GLBS:
+		if ResourceLoader.exists(m["glb"]):
+			avail.append(m)
+	if not avail.is_empty():
+		return _build_glb_entry(avail[randi() % avail.size()])
+	# 재활용 폴백: 일부는 비행 bat 스프라이트(false 반환 → _build_visual이 처리), 나머지는 지상 Boogeyman.
+	if randf() < FLYING_REUSE_CHANCE:
+		return false
+	return _build_glb_entry({"glb": REUSE_GROUND_GLB, "height": REUSE_GROUND_HEIGHT, "flying": false})
+
+# entry={glb,height,flying} 한 건으로 _model/그림자/회전·bob 상태를 세팅. AI glb·재활용 공용.
+func _build_glb_entry(entry: Dictionary) -> bool:
+	var built := CharacterMesh.build(String(entry["glb"]), float(entry["height"]))
+	if built.is_empty():
+		return false
+	_model = built["pivot"]
+	_visual = _model
+	_anim = built.get("anim")
+	_flying = bool(entry.get("flying", false))
+	_base_y = FLYING_GLB_Y if _flying else 0.0
+	_bob = _anim == null  # 애니가 없는 정적 메시만 절차적 bob.
+	if _anim != null:
+		CharacterMesh.play_loop(_anim, ["Walk01", "Walk", "Move01", "Chase01", "Run01", "Idle"])
+	_model.position.y = _base_y
+	add_child(_model)
+	add_child(CharacterMesh.make_blob_shadow(0.45))  # 일반 glb: blob 접지 그림자(directional 그림자도 받음).
+	return true
 
 func _build_glb() -> bool:
 	var built := CharacterMesh.build(ENEMY_STRONG_GLB, STRONG_HEIGHT, ["Idle", "Idle01", "Idle02"])
@@ -71,14 +133,18 @@ func _build_glb() -> bool:
 	add_child(CharacterMesh.make_blob_shadow(0.55))  # 큰 적: 둥근 blob 접지 그림자(glb는 directional 그림자도 받음).
 	return true
 
-func _build_sprite(is_strong: bool) -> bool:
-	var avail: Array = []
-	for p in GEN_SHEETS:
-		if ResourceLoader.exists(p):
-			avail.append(p)
-	if avail.is_empty():
-		return false
-	var chosen: String = avail[randi() % avail.size()]
+func _build_sprite(is_strong: bool, force_sheet := "") -> bool:
+	var chosen := ""
+	if force_sheet != "" and ResourceLoader.exists(force_sheet):
+		chosen = force_sheet  # 재활용 모드의 비행 잡몹: bat 시트 우선.
+	else:
+		var avail: Array = []
+		for p in GEN_SHEETS:
+			if ResourceLoader.exists(p):
+				avail.append(p)
+		if avail.is_empty():
+			return false
+		chosen = avail[randi() % avail.size()]
 	_flying = chosen.contains("/bat/")  # 박쥐는 비행 → 물 위를 직진(우회 안 함)
 	var tex: Texture2D = load(chosen)
 	if tex == null:
@@ -147,12 +213,19 @@ func _pick_next_target() -> void:
 	_has_target = true
 
 func _process(delta: float) -> void:
-	# 스프라이트 모드면 idle 프레임 순환.
+	_anim_t += delta
+	# 스프라이트 모드: idle 프레임 순환.
 	if _sprite != null:
-		_anim_t += delta
 		_sprite.frame = int(_anim_t * 5.0) % (GEN_COLS * GEN_ROWS)
 		if _shadow_sprite != null:
 			_shadow_sprite.frame = _sprite.frame  # 그림자 실루엣도 같은 프레임.
+	# 정적 glb(애니 없음): 절차적 bob + 미세 breathing으로 생동감(빌보드 idle 호흡 대체).
+	elif _bob and _model != null:
+		var amp: float = 0.14 if _flying else 0.06
+		var freq: float = 4.0 if _flying else 5.0
+		_model.position.y = _base_y + sin(_anim_t * freq) * amp
+		var breath: float = 1.0 + sin(_anim_t * freq * 0.5) * 0.03
+		_model.scale = Vector3(1.0, breath, 1.0)
 
 	if stun > 0.0:
 		stun -= delta
