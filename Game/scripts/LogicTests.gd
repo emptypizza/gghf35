@@ -151,6 +151,43 @@ func _ready() -> void:
 		and not LaneConfig.is_drown_cell(klast.x, klast.y)
 		and LaneConfig.is_water(klast.y))
 
+	# 호위(성배마차 수행원) 전투: CombatResolver.resolve_escorts. HP=ESCORT_HP, 몬스터와 부딪히면
+	# 서로 1뎀. 강한 적(즉사 안 함)과 3번 부딪히면 호위 hp 3→2→1→0(사망). 잡몹은 호위 1충돌로 즉사+코인.
+	var ec_grail := Grail.new()  # Enemy.init 요구(테스트 경로에선 역참조 안 함). 트리에 안 붙임.
+	var ec_esc := Node3D.new()
+	add_child(ec_esc)  # 트리에 넣어 global_position 유효(호위는 grail 자식이라 실게임도 global_position 사용).
+	ec_esc.set_meta("hp", 3)  # GameManager.ESCORT_HP와 동일 값(스펙: 호위 기본 HP 3).
+	ec_esc.position = Vector3(5.0, 0.0, 5.0)
+	var ec_hits: Array = []
+	var ec_kills := {"n": 0}
+	var ec_on_kill := func(_p: Vector3) -> void: ec_kills["n"] += 1
+	var ec_on_hit := func(_i: int, hp: int) -> void: ec_hits.append(hp)
+	var ec_strong := Enemy.new()
+	ec_strong.init(ec_grail, Vector2i(2, 2), 5)
+	ec_strong.hp = 5
+	for _n in 3:
+		ec_strong.position = ec_esc.position  # 붙어 있다고 가정(넉백 무효화).
+		ec_strong.stun = 0.0
+		CombatResolver.resolve_escorts([ec_strong], {0: ec_esc}, ec_on_kill, ec_on_hit)
+	_check("escort-dies-after-3-hits", int(ec_esc.get_meta("hp")) == 0 and ec_hits == [2, 1, 0] and ec_strong.hp == 2)
+	# 잡몹(hp1)은 호위 1충돌로 즉사 + enemy_killed(코인) + 호위 -1.
+	var ec_esc2 := Node3D.new()
+	add_child(ec_esc2)
+	ec_esc2.set_meta("hp", 3)
+	ec_esc2.position = Vector3(8.0, 0.0, 8.0)
+	var ec_weak := Enemy.new()
+	ec_weak.init(ec_grail, Vector2i(3, 3), 1)
+	ec_weak.hp = 1
+	ec_weak.position = ec_esc2.position
+	ec_weak.stun = 0.0
+	var ec_eb: Array = [ec_weak]
+	CombatResolver.resolve_escorts(ec_eb, {0: ec_esc2}, ec_on_kill, ec_on_hit)
+	_check("escort-kills-weak-mob", ec_kills["n"] == 1 and ec_eb.size() == 0 and int(ec_esc2.get_meta("hp")) == 2)
+	ec_strong.free()
+	ec_esc.free()
+	ec_esc2.free()
+	ec_grail.free()
+
 	print("[selftest] ALL PASS" if _fail == 0 else "[selftest] %d FAIL" % _fail)
 	get_tree().quit(0 if _fail == 0 else 1)
 

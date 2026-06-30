@@ -83,6 +83,8 @@ const ESCORT_SLOTS := {
 	1: Vector3(1.15, 0.0, -0.25),
 	2: Vector3(0.0, 0.0, -1.35),
 }
+# 호위(수행원) 기본 HP. 몬스터와 부딪힐 때마다 1씩 깎이고 0이 되면 전사한다(3번 부딪히면 사망).
+const ESCORT_HP := 3
 
 # 영웅 카드 탭 → 그 영웅의 호위 NPC 소환/해제 토글. 이미 있으면 거두고, 없으면 불러낸다.
 func _toggle_escort(index: int) -> void:
@@ -93,7 +95,8 @@ func _toggle_escort(index: int) -> void:
 	if is_instance_valid(_hud):
 		_hud.set_summoned(_summoned_set())
 
-# 영웅 index의 호위 NPC를 마차 옆 슬롯에 불러낸다(코스메틱 동행). 솟아오르는 소환 연출 포함.
+# 영웅 index의 호위 NPC를 마차 옆 슬롯에 불러낸다(전투 동행: 몬스터와 부딪히면 서로 1뎀).
+# 솟아오르는 소환 연출 포함. HP는 pivot meta "hp"(=ESCORT_HP)로 들고 다닌다.
 func _summon_escort(index: int) -> void:
 	if not is_instance_valid(_grail):
 		return
@@ -107,6 +110,7 @@ func _summon_escort(index: int) -> void:
 	var slot: Vector3 = ESCORT_SLOTS.get(index, Vector3(0.0, 0.0, -1.35))
 	pivot.position = slot
 	pivot.rotation.y = PI  # 전진(+z)을 바라보게
+	pivot.set_meta("hp", ESCORT_HP)  # 전투 HP(부딪힐 때마다 -1, 재소환 시 다시 가득).
 	if built.get("anim") != null:
 		CharacterMesh.play_loop(built["anim"], ["Walk01", "Idle01", "Idle"])
 	pivot.add_child(CharacterMesh.make_blob_shadow(0.36))  # 동행 접지 그림자
@@ -326,6 +330,7 @@ func _process(delta: float) -> void:
 	if spawned != null:
 		_enemies.append(spawned)
 	CombatResolver.resolve(_enemies, _player, _grail, _on_enemy_killed, _on_grail_damaged)
+	CombatResolver.resolve_escorts(_enemies, _escorts, _on_enemy_killed, _on_escort_hit)
 
 # FX 메시/머티리얼을 1회 만들어 캐시(전투 중 할당·셰이더 컴파일 스파이크 제거).
 func _build_fx_resources() -> void:
@@ -401,6 +406,28 @@ func _on_enemy_killed(pos: Vector3) -> void:
 
 func _on_grail_damaged() -> void:
 	AudioManager.sfx("hit")
+
+# 호위가 몬스터와 부딪혀 1뎀 입었을 때(CombatResolver.resolve_escorts 콜백). hp<=0이면 전사 처리.
+func _on_escort_hit(index: int, hp: int) -> void:
+	if not _escorts.has(index):
+		return
+	var pivot = _escorts[index]
+	if hp <= 0:
+		# 전사: 폭발 연출 + 제거 + HUD 카드 하이라이트 해제(다시 소환 가능).
+		_escorts.erase(index)
+		if is_instance_valid(pivot):
+			_spawn_death_fx(pivot.global_position)
+			pivot.queue_free()
+		AudioManager.sfx("hit")
+		if is_instance_valid(_hud):
+			_hud.set_summoned(_summoned_set())
+		return
+	# 생존: 피격 손맛(스쿼시 + 소리).
+	AudioManager.sfx("hit", 0.06)
+	if is_instance_valid(pivot):
+		var t := create_tween()
+		t.tween_property(pivot, "scale", Vector3(1.25, 0.75, 1.25), 0.06)
+		t.tween_property(pivot, "scale", Vector3.ONE, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 func _update_progress_hud() -> void:
 	# 스코어 = 성배마차가 전진한 행 수. BEST는 세션 최고.
