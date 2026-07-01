@@ -1,0 +1,10 @@
+# slug	group	nav title	markdown path (repo-relative)
+design	설계	게임 설계서 (단일 진실)	Game/docs/features/260614-grail-escort-prototype/design.md
+plan	설계	프로토타입 구현 계획	Game/docs/features/260614-grail-escort-prototype/plan.md
+mockup	마일스톤	길건너용사들 목업 기획	Game/docs/features/260627-gilgeonneo-yongsadeul-mockup/plan.md
+visual	마일스톤	mokup1 비주얼 업그레이드	Game/docs/features/260628-mokup1-visual-upgrade/plan.md
+pixelart	마일스톤	픽셀아트 인게임 업그레이드	Game/docs/features/260630-pixelart-ingame-upgrade/plan.md
+backlog	마일스톤	개선 백로그 Top 10	Game/docs/features/260701-improvement-backlog/plan.md
+density	마일스톤	비주얼 밀도 업그레이드	Game/docs/features/260702-mokup1-visual-density/plan.md
+site	마일스톤	기획 사이트 재정비	Game/docs/features/260702-design-site-refresh/plan.md
+progress-260626	아카이브	GDScript 이관 핸드오프 (06-26)	Game/docs/features/260626-gdscript-migration-polish/progress.md
