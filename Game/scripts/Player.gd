@@ -56,6 +56,13 @@ func _build_visual() -> void:
 			if ResourceLoader.exists(KNIGHT_TEX[d]):
 				_dir_tex[d] = load(KNIGHT_TEX[d])
 		_sprite = spr
+		# 강 통나무 위에서 주인공이 항상 통나무보다 앞(위 레이어)에 그려지게 한다.
+		# 강 밴드는 2칸 폭이라, 먼 행(z7/z18)에 타면 가까운 행(z6/z17)의 통나무가 카메라에 더
+		# 가까워 깊이상 주인공을 가린다(기술적으로는 옳은 깊이). Crossy Road처럼 주인공을 늘 위로:
+		# 블렌드 큐로 옮기고(깊이 기록 안 함) render_priority를 통나무보다 높게 준다. 나무·마차·적은
+		# OPAQUE_PREPASS 그대로라 깊이 테스트로 주인공을 정상적으로 가린다.
+		spr.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+		spr.render_priority = 2
 		var pivot := Node3D.new()
 		pivot.add_child(spr)
 		_model = pivot
