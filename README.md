@@ -119,7 +119,7 @@ with **Retry** (same run) or **Stage Select**. Menus are built in code at
 godot --headless --path Game res://Tests.tscn
 ```
 
-Expect **33/33 PASS** ending in `[selftest] ALL PASS`. The suite covers grid
+Expect **45/45 PASS** ending in `[selftest] ALL PASS`. The suite covers grid
 math, lane/river/log logic, sprite loading, the water shader, the move guide,
 hero roster, board determinism, and HUD cards.
 
@@ -139,6 +139,11 @@ Export uses the Android preset in `export_presets.cfg` (app label
   phones (`gl_compatibility`) directional shadows aren't drawn anyway, so every
   actor also gets a **silhouette / blob ground shadow** drawn manually — these
   render identically on desktop, mobile, and headless.
+- **Billboard layering (Crossy-Road):** the warrior and river logs render in the
+  blend queue with an explicit draw order (`CharacterMesh.PRIORITY_*`), so the hero
+  always draws *above* the log he rides. Everything that should occlude the hero by
+  real depth — trees, cart, portal, and enemy sprites — writes depth
+  (`ALPHA_CUT_OPAQUE_PREPASS`), so a nearer enemy still correctly covers him.
 - **Frame pacing:** `Engine.max_fps = 60` + vsync across platforms; battle FX
   meshes/materials are built once and reused to avoid mid-combat allocation spikes.
 
