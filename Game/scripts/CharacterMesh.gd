@@ -13,6 +13,14 @@ class_name CharacterMesh
 # bind 포즈(T-pose)는 팔이 벌어져 더 크므로 런타임 AABB 자동측정 대신 이 실측값을 쓴다.
 # 발(footY)은 모든 모델에서 원점에 거의 붙어 있어(±0.7 native) 별도 보정이 필요 없다.
 
+# 깊이 미기록 blend 빌보드의 그리기 순서(Crossy Road식 레이어링): 값이 클수록 위에 그려진다.
+# 주인공은 통나무에 올라타므로 늘 통나무 위에, 발밑 그림자는 둘보다 아래에 그려진다.
+# 주인공을 실제 깊이로 가려야 하는 것(나무·마차·포탈·적 스프라이트)은 ALPHA_CUT_OPAQUE_PREPASS로
+# 깊이를 기록하므로, 이 우선순위가 아니라 깊이 테스트가 가림을 결정한다.
+const PRIORITY_PLAYER := 2
+const PRIORITY_LOG := 0
+const PRIORITY_SHADOW := -1
+
 const NATIVE_HEIGHT := {
 	"res://scripts/glbs/Warrior 01.glb": 48.2,
 	"res://scripts/glbs/Healer 01.glb": 48.4,
@@ -151,7 +159,7 @@ static func make_sprite_shadow(tex: Texture2D, world_size: float, fit: String = 
 	s.transparent = true
 	s.modulate = Color(0.0, 0.0, 0.0, 0.55)  # 반투명 검정 → 텍스처 알파 모양만 남는다(또렷한 실루엣).
 	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
-	s.render_priority = -1  # 타일 위·캐릭터 아래(투명 정렬 안정화).
+	s.render_priority = PRIORITY_SHADOW  # 타일 위·캐릭터 아래(투명 정렬 안정화).
 	var frame_h := float(tex.get_height()) / float(vf)
 	var frame_w := float(tex.get_width()) / float(hf)
 	var denom := frame_h if fit == "height" else frame_w

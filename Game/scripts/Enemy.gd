@@ -160,6 +160,9 @@ func _build_sprite(is_strong: bool, force_sheet := "") -> bool:
 	_sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_sprite.shaded = false
 	_sprite.transparent = true
+	# 깊이를 기록(OPAQUE_PREPASS)해 blend 큐로 옮긴 주인공(깊이 미기록)이 근접 행의 적을
+	# 잘못 덮어 그리지 않게 한다. 나무·마차·성배마차 빌보드(build_billboard 기본값)와 동일.
+	_sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_OPAQUE_PREPASS
 	# 한 프레임이 대략 1.2타일 높이가 되도록(일반 몹도 또렷이 읽히게 키움).
 	var frame_px: float = float(tex.get_height()) / float(GEN_ROWS)
 	_sprite.pixel_size = (1.5 if is_strong else 1.2) / maxf(frame_px, 1.0)

@@ -179,6 +179,14 @@ Game/
     `CharacterMesh.build_billboard(tex, world_size, fit)`가 카메라-페이싱 `Sprite3D`(billboard·unshaded·
     `ALPHA_CUT_OPAQUE_PREPASS`·밑면 바닥정렬)를 생성. **텍스처가 없으면 각 prop의 기존 프리미티브로 폴백**(헤드리스/누락 안전).
     포탈은 빌보드 + 상승 파티클 유지(회전 링·맥동 코어 제거), 성배마차는 빌보드 + bob 유지(바퀴 굴림 제거).
+  - **2026-07-02 렌더 레이어링(주인공>통나무) 수정**: 강 밴드가 2칸이라 근접 행 통나무가 깊이상
+    주인공을 가리던 문제를 Crossy Road식으로 해결. 주인공·통나무 빌보드만 blend 큐(`ALPHA_CUT_DISABLED`,
+    깊이 미기록)로 옮기고 `render_priority`로 순서를 준다 — `CharacterMesh.PRIORITY_PLAYER(2)` >
+    `PRIORITY_LOG(0)` > `PRIORITY_SHADOW(-1)`가 단일 기준. 주인공을 실제 깊이로 가려야 하는 것
+    (나무·마차·포탈 = `build_billboard` 기본, **일반몹 스프라이트** = `Enemy._build_sprite`)은
+    `ALPHA_CUT_OPAQUE_PREPASS`로 깊이를 기록하므로 깊이 테스트가 가림을 결정한다 → 근접 행의 적은
+    주인공을 정상 차폐하고, 통나무만 늘 주인공 아래로 그려진다. (`build_billboard` 자체 기본값은
+    여전히 `ALPHA_CUT_OPAQUE_PREPASS`이고, 주인공·통나무 호출부에서만 blend로 덮어쓴다.)
   - 바닥: **레인 타입별 타일**에 절차적 톱다운 텍스처(`gen/map/tiles/`: 잔디/강/흙길/널빤지, seamless)를
     albedo로 입힘. 텍스처가 없으면 기존 플랫 색으로 폴백. 강 중앙 통나무 다리 판자.
     - **2026-06-28 입체화·흐르는 강**: 잔디·흙길 타일을 평면(PlaneMesh)에서 **살짝 솟은 박스**(BoxMesh)로

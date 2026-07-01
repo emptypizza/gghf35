@@ -35,9 +35,10 @@ func _build_visual() -> void:
 	if sprite != null:
 		sprite.position = Vector3(0, 0.34, 0)
 		# 주인공이 늘 통나무 위에 그려지도록 통나무도 블렌드 큐(깊이 기록 안 함)로 옮기고
-		# render_priority를 주인공(2)보다 낮게 둔다. 실제 씬은 깊이 테스트로 여전히 통나무를 가린다.
+		# render_priority를 주인공보다 낮게 둔다(순서는 CharacterMesh.PRIORITY_*가 단일 기준).
+		# 나무·마차 등 불투명 소품은 여전히 깊이 테스트로 통나무를 가린다.
 		sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
-		sprite.render_priority = 0
+		sprite.render_priority = CharacterMesh.PRIORITY_LOG
 		_body.add_child(sprite)
 		return
 
