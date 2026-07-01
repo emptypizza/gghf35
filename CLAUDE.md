@@ -3,6 +3,10 @@
 A real-time grid escort game. A sword-wielding warrior protects an auto-advancing
 sacred grail across a 4-directional grid board. Engine: **Godot (GDScript), 3D** (Godot 4.7).
 
+Official title: **"길건너용사들"** (English: **"Crossy Heroes"**), subtitle
+**"메그러스스토리"** (**"Magrous Story"**). "Nordic / Grail Escort" is the internal
+codename only — use the official title in all player-facing text.
+
 ## Project layout
 
 - The repo root holds meta/config (this file, shared tooling).

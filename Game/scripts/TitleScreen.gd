@@ -10,14 +10,14 @@ func _ready() -> void:
 	MenuUI.gradient_bg(self, Color(0.20, 0.34, 0.46), Color(0.52, 0.68, 0.52))
 
 	# 게임명(2단) + 부제.
-	var title := MenuUI.label("길건너 용사들", 132, Color(1, 0.95, 0.66))
+	var title := MenuUI.label("길건너용사들", 132, Color(1, 0.95, 0.66))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	title.offset_top = 430
 	title.offset_bottom = 620
 	add_child(title)
 
-	var subtitle := MenuUI.label("GRAIL  ESCORT", 56, Color(0.92, 0.96, 1.0, 0.92))
+	var subtitle := MenuUI.label("메그러스스토리", 56, Color(0.92, 0.96, 1.0, 0.92))
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	subtitle.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	subtitle.offset_top = 640

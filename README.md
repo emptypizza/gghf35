@@ -1,9 +1,11 @@
-# Nordic — Grail Escort
+# 길건너용사들 (Crossy Heroes) — Magrous Story
 
 > A real-time grid **escort** game built in **Godot 4.7 (GDScript, 3D)**.
 > A sword-wielding warrior guards an auto-advancing sacred grail-cart across a
 > lane-based board — dodge rivers, ride logs, body-check beasts, and reach the
-> glowing portal. Ships to Android as **"Magrous Story."**
+> glowing portal. Official title **"길건너용사들"** (English: **"Crossy Heroes"**),
+> subtitle **"메그러스스토리"** (**"Magrous Story"** — also the Android app label).
+> *Nordic / Grail Escort* is the internal codename.
 
 ![In-game mockup](mokup1.png)
 
@@ -11,7 +13,7 @@
 
 ## What is this
 
-Nordic reimplements the escort core loop of the original *Galapagos: Escort Mission*
+Crossy Heroes (codename Nordic) reimplements the escort core loop of the original *Galapagos: Escort Mission*
 (`game00nordic`) — but rebuilt from C# into **GDScript** and reframed as a
 Crossy-Road-style lane crawler. The grail no longer waits for you: it rolls
 forward on its own like a cart, and your job is to keep it alive long enough to
