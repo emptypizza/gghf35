@@ -205,7 +205,7 @@ func _build_environment() -> void:
 	var sky_mat := ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color = Color(0.30, 0.56, 0.86)
 	sky_mat.sky_horizon_color = Color(0.74, 0.84, 0.92)
-	sky_mat.ground_horizon_color = Color(0.68, 0.78, 0.70)
+	sky_mat.ground_horizon_color = Color(0.80, 0.82, 0.74)  # 지평선을 살짝 따뜻하게(목업의 오후 톤).
 	sky_mat.ground_bottom_color = Color(0.44, 0.60, 0.42)
 	sky_mat.energy_multiplier = 0.85  # 하늘 자체 밝기↓ → 화면이 덜 쨍하게.
 	sky.sky_material = sky_mat
@@ -215,11 +215,11 @@ func _build_environment() -> void:
 	env.ambient_light_energy = 1.05  # 그늘면은 살리되 과하게 들어올리지 않는다.
 	# 톤맵/색보정: 채도·노출·밝기를 자연스러운 수준으로 낮춤(쨍한 느낌 제거).
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.95
+	env.tonemap_exposure = 0.92  # 노출 소폭↓ → 색이 더 깊게 앉는다(목업의 채도감).
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.0
 	env.adjustment_contrast = 1.05
-	env.adjustment_saturation = 1.06
+	env.adjustment_saturation = 1.14  # 채도↑(≤1.15로 흰 reticle·파란 강 구분 유지).
 	# 블룸: 발광체(성배·포탈·FX)만 은은히 번지게. 일반 밝은 면은 더 이상 안 탄다.
 	env.glow_enabled = true
 	env.glow_intensity = 0.28
@@ -245,8 +245,8 @@ func _build_environment() -> void:
 	var sun := DirectionalLight3D.new()
 	# 모바일에선 그림자 맵 렌더 자체를 끈다(gl_compat은 directional 그림자를 안 그리므로 순수 낭비).
 	sun.shadow_enabled = heavy_fx_ok
-	sun.light_energy = 1.0
-	sun.light_color = Color(1.0, 0.96, 0.86)
+	sun.light_energy = 0.95
+	sun.light_color = Color(1.0, 0.92, 0.78)  # 오후 햇살을 더 따뜻하게(목업의 금빛 톤).
 	sun.shadow_opacity = 0.8  # 앰비언트를 낮췄으므로 그림자가 또렷하게 떨어진다.
 	sun.shadow_blur = 1.5     # 가장자리는 부드럽게(한낮 직사광의 딱딱함 제거).
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -261,7 +261,7 @@ func _build_environment() -> void:
 	# 채움광(반대편, 그림자 없음, 약간 차가운 하늘색) — 캐릭터/동료 glb의 그늘면을 살려준다.
 	var fill := DirectionalLight3D.new()
 	fill.shadow_enabled = false
-	fill.light_energy = 0.34  # 채움도 약간↓ → 음영 대비가 살아난다.
+	fill.light_energy = 0.30  # 채움을 조금 더 낮춰 따뜻한 태양 쪽으로 무게중심을 옮긴다.
 	fill.light_color = Color(0.80, 0.88, 1.0)
 	fill.rotation_degrees = Vector3(-32, 142, 0)
 	add_child(fill)

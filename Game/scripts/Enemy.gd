@@ -74,14 +74,17 @@ func _ready() -> void:
 func _build_visual() -> void:
 	var is_strong := hp >= 2
 	speed = 1.4 if is_strong else 1.6
-	# 강한 적: Boogeyman 3D 메시(애니 보유).
+	# 강한 적(보스): Boogeyman 3D 메시 유지(크고 애니 보유 — 목업의 검은 거미형 보스와 일치).
 	if is_strong and _build_glb():
 		return
-	# 일반 몹: 몬스터 glb(있으면) → 비행 bat 스프라이트(재활용) → 스프라이트 → 프리미티브.
+	# 일반 몹: 픽셀 시트(goblin/slime/skeleton/bat) 우선 → 목업의 균일 픽셀아트 룩과 일치.
+	# (AI 몬스터 glb는 디스크에 없어 예전엔 매끈한 Boogeyman을 재활용했고, 그게 가장 큰 스타일 충돌이었다.)
+	# 시트가 하나도 없을 때만 glb/프리미티브로 폴백한다.
+	if not is_strong and _build_sprite(false):
+		return
 	if not is_strong and _build_normal_glb():
 		return
-	# 여기 도달: 강한적 glb 실패, 또는 일반몹이 비행(bat)으로 결정됨 → 스프라이트.
-	# 일반몹이면 비행 bat 시트를 우선(재활용 모드의 비행 잡몹). 없으면 랜덤.
+	# 여기 도달: 강한적 glb 실패, 또는 일반몹 시트/ glb 모두 실패 → 스프라이트/프리미티브.
 	if _build_sprite(is_strong, "" if is_strong else BAT_SHEET):
 		return
 	_build_primitive(is_strong)
@@ -236,11 +239,15 @@ func _process(delta: float) -> void:
 	if not _has_target:
 		_pick_next_target()
 
-	# glb 모드: 이동 방향을 바라본다. 프리미티브/스프라이트: 기절 흔들림만 리셋.
+	# glb 모드: 이동 방향을 바라본다. 스프라이트: 진행 x부호로 좌우반전. 프리미티브: 리셋.
 	if _model != null:
 		var to := _target_pos - position
 		if Vector2(to.x, to.z).length_squared() > 0.000001:
 			_model.rotation.y = atan2(to.x, to.z) + MODEL_YAW_OFFSET
+	elif _sprite != null:
+		var to := _target_pos - position
+		if absf(to.x) > 0.02:
+			_sprite.flip_h = to.x < 0.0  # 목업 고블린처럼 진행 방향을 바라보게(일부는 좌·일부는 우).
 	elif _visual != null:
 		_visual.rotation = Vector3.ZERO
 
