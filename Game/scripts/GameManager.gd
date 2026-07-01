@@ -192,8 +192,12 @@ func _on_hero_selected(index: int) -> void:
 	_hud.refresh_hero_cards()
 
 func _apply_stage_config() -> void:
-	# 선택된 스테이지의 난이도를 스폰 파라미터에 반영(보드는 동일, 적 압박만 달라진다).
-	_enemy_spawner.configure(StageState.config())
+	# 선택된 스테이지의 난이도를 스폰 파라미터에 반영하고, 파괴된 다리를 레인 지형에 주입.
+	# (보드 타일·익사 판정·지상 적 우회가 모두 LaneConfig.broken_bridge_rows를 읽는다 —
+	#  _build_board()보다 먼저 실행되어야 한다.)
+	var cfg := StageState.config()
+	_enemy_spawner.configure(cfg)
+	LaneConfig.broken_bridge_rows = cfg.get("broken_bridges", [])
 
 func _build_environment() -> void:
 	# 부드러운 오후 햇살: 직사광은 살짝 누그러뜨리고, 그림자/접지 음영(SSAO)으로 형태를 잡는다.

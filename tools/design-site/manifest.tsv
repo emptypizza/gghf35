@@ -8,4 +8,5 @@ pixelart	마일스톤	픽셀아트 인게임 업그레이드	Game/docs/features/
 backlog	마일스톤	개선 백로그 Top 10	Game/docs/features/260701-improvement-backlog/plan.md
 density	마일스톤	비주얼 밀도 업그레이드	Game/docs/features/260702-mokup1-visual-density/plan.md
 site	마일스톤	기획 사이트 재정비	Game/docs/features/260702-design-site-refresh/plan.md
+voxel	마일스톤	복셀 고블린·포탈·다리 파괴	Game/docs/features/260702-voxel-goblin-portal/plan.md
 progress-260626	아카이브	GDScript 이관 핸드오프 (06-26)	Game/docs/features/260626-gdscript-migration-polish/progress.md

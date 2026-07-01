@@ -2,8 +2,8 @@ extends Node
 
 # 선택된 스테이지와 난이도 파라미터를 보관하는 autoload.
 # StageSelect가 current를 정하고 Main으로 전환 → GameManager가 config()를 읽어 적용한다.
-# 보드 레이아웃(LaneConfig)은 스테이지와 무관하게 결정론적으로 유지(셀프테스트 안정성).
-# 스테이지 간 차이는 적 스폰 난이도(간격/동시수/강적 비율)로 준다.
+# 보드 레이아웃(LaneConfig)은 결정론 유지(셀프테스트 안정성). 스테이지 간 차이는 적 스폰
+# 난이도(간격/동시수/강적 비율) + 파괴된 다리(broken_bridges → LaneConfig 주입, 역시 결정론)로 준다.
 
 # 각 스테이지: 표시명 + 난이도. spawn_interval↓, max_enemies↑, strong_chance↑ 일수록 어렵다.
 const STAGES := [
@@ -13,6 +13,7 @@ const STAGES := [
 		"max_enemies": 4,
 		"strong_chance": 0.10,
 		"enemy_speed_mul": 1.0,
+		"broken_bridges": [17, 18],  # 두 번째 강 밴드의 다리 파괴 — 그 강은 통나무로만 건넌다.
 	},
 	{
 		"name": "협곡 추격",

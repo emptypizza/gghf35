@@ -99,8 +99,27 @@ func _ready() -> void:
 			knight_ok = false
 	_check("knight-sprites-load", knight_ok)
 
+	# 파괴된 다리(스테이지별 broken_bridges): 그 강 행은 중앙 칸도 익사 칸이 되고,
+	# 지상 적은 그 강을 건너지 못해 물가에서 수평 배회/대기한다. 기본값 []은 기존 동작 불변.
+	var bcol := LaneConfig.bridge_center()
+	_check("bridge-default-intact", not LaneConfig.is_drown_cell(bcol, 17))
+	LaneConfig.broken_bridge_rows = [17, 18]
+	_check("broken-bridge-drowns-center", LaneConfig.is_drown_cell(bcol, 17) and LaneConfig.is_drown_cell(bcol, 18))
+	_check("broken-bridge-blocks-ground", LaneConfig.ground_step(Vector2i(bcol, 16), Vector2i(bcol, 20)) == Vector2i.ZERO)
+	_check("broken-bridge-ground-sidles", LaneConfig.ground_step(Vector2i(bcol - 3, 16), Vector2i(bcol, 20)) == Vector2i(1, 0))
+	_check("broken-bridge-first-band-intact", not LaneConfig.is_drown_cell(bcol, 6) and LaneConfig.ground_step(Vector2i(bcol, 5), Vector2i(bcol, 9)) == Vector2i(0, 1))
+	LaneConfig.broken_bridge_rows = []
+	_check("stage0-breaks-second-bridge", Array(StageState.STAGES[0].get("broken_bridges", [])) == [17, 18])
+
+	# 절차 복셀 고블린 glb가 존재하고 CharacterMesh.build가 pivot을 돌려주는지
+	var gob := CharacterMesh.build("res://scripts/glbs/goblin.glb", 1.15)
+	_check("goblin-glb-builds", not gob.is_empty() and gob["pivot"] is Node3D)
+	if not gob.is_empty():
+		(gob["pivot"] as Node3D).free()
+
 	# 비주얼 업그레이드: 흐르는 강 셰이더 리소스 로드 + MoveGuide reticle 빌드 확인
 	_check("water-shader-loads", ResourceLoader.exists(Board.WATER_SHADER) and load(Board.WATER_SHADER) != null)
+	_check("portal-shader-loads", ResourceLoader.exists(Board.PORTAL_SHADER) and load(Board.PORTAL_SHADER) != null)
 	var mg := MoveGuide.new()
 	add_child(mg)
 	_check("moveguide-builds", mg.get_child_count() == 4)

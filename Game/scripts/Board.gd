@@ -10,16 +10,17 @@ extends Node3D
 
 const TILE_DIR := "res://scripts/gen/map/tiles/"
 const WATER_SHADER := "res://scripts/shaders/water.gdshader"
+const PORTAL_SHADER := "res://scripts/shaders/portal.gdshader"
 
 var _mat_cache: Dictionary = {}
 var _tex_cache: Dictionary = {}
 var _water_mat_cache: ShaderMaterial
 var _portal_core: MeshInstance3D
 var _portal_ring: MeshInstance3D
-var _portal_sprite: Sprite3D
 
 func _ready() -> void:
 	_build_tiles()
+	_build_broken_bridges()
 	_build_riverbanks()
 	_build_path_detail()
 	_build_ground_detail()
@@ -155,8 +156,8 @@ func _build_tiles() -> void:
 			var y := 0.0
 			match lane:
 				LaneConfig.LaneType.RIVER:
-					if LaneConfig.is_bridge_col(x):
-						mat = plank   # 통나무 다리
+					if LaneConfig.is_bridge_col(x) and LaneConfig.has_bridge(z):
+						mat = plank   # 통나무 다리(파괴된 강 행은 물로 남는다)
 						mesh = flat
 						y = 0.02
 					else:
@@ -572,98 +573,74 @@ func _make_tree(cx: int, cz: int, h: int) -> void:
 	root.rotation.y = float(h % 360) * 0.0174533
 
 func _build_portal() -> void:
-	# 끝 행 중앙의 빛나는 파란 포탈(골). 석재 단상+계단 + 블록 기둥 + 빛 코어 + 회전 링 + 상승 파티클.
+	# 끝 행 중앙의 복셀 포탈(골) — mokup1 스타일 풀 코드-빌드(빌보드 미사용):
+	# 석재 단상 3단 + 좌우 계단식 석탑 + 상인방을 균일 복셀 블록으로 쌓고(톤 변주는
+	# _hash2 → 결정론·리플레이 안정, 이끼 블록 소량), 파란 소용돌이 코어는
+	# portal.gdshader(GLES3-safe, 로드 실패 시 발광 프리미티브 폴백).
+	# OmniLight 스필·회전 발광 링·상승 motes는 유지.
 	var cz := GridUtil.ROWS - 1
 	var center := LaneConfig.bridge_center()
 	var base := GridUtil.cell_to_world(center, cz, 0.0)
 
-	# 빌보드 포탈 스프라이트(있으면) + 상승 빛 입자 유지. 없으면 아래 프리미티브 폴백.
-	var sprite := CharacterMesh.build_billboard("res://scripts/gen/props/portal.png", 3.2)
-	if sprite != null:
-		sprite.position.x = base.x
-		sprite.position.z = base.z
-		_portal_sprite = sprite
-		add_child(sprite)
-		# 포탈이 주변 잔디·석재에 파란 빛을 흘린다(OmniLight는 gl_compatibility 안전).
-		var glow := OmniLight3D.new()
-		glow.position = base + Vector3(0, 1.3, 0)
-		glow.light_color = Color(0.35, 0.72, 1.0)
-		glow.light_energy = 3.5
-		glow.omni_range = 6.0
-		add_child(glow)
-		var motes := CPUParticles3D.new()
-		motes.amount = 30
-		motes.lifetime = 2.2
-		motes.position = base + Vector3(0, 0.5, 0.0)
-		motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-		motes.emission_box_extents = Vector3(0.9, 0.1, 0.05)
-		motes.direction = Vector3(0, 1, 0)
-		motes.spread = 12.0
-		motes.initial_velocity_min = 0.5
-		motes.initial_velocity_max = 1.1
-		motes.gravity = Vector3.ZERO
-		motes.scale_amount_min = 0.05
-		motes.scale_amount_max = 0.12
-		var mote_mesh := SphereMesh.new()
-		mote_mesh.radius = 0.5
-		mote_mesh.height = 1.0
-		motes.mesh = mote_mesh
-		motes.mesh.surface_set_material(0, _mat(Color(0.6, 0.85, 1.0), Color(0.5, 0.8, 1.0), 2.5))
-		add_child(motes)
-		return
+	# 석재 톤 3종 + 이끼(인덱스 3). 블록별 톤은 _stone_tone(결정론).
+	var tone_mats: Array = [
+		_mat(Color(0.53, 0.54, 0.58)),
+		_mat(Color(0.45, 0.46, 0.50)),
+		_mat(Color(0.37, 0.38, 0.42)),
+		_mat(Color(0.35, 0.50, 0.27)),
+	]
+	var slab := BoxMesh.new()
+	slab.size = Vector3(0.6, 0.28, 0.6)
+	var cube := BoxMesh.new()
+	cube.size = Vector3(0.55, 0.55, 0.55)
+	var slab_xf: Array = [[], [], [], []]
+	var cube_xf: Array = [[], [], [], []]
 
-	var stone := _mat(Color(0.48, 0.49, 0.52))
-	var stone_dark := _mat(Color(0.38, 0.39, 0.43))
+	# 1) 단상 3단 — 아래로 갈수록 넓고 앞(-z)으로 에이프런이 나온다(계단 겸용).
+	var tiers: Array = [
+		{"half": 4, "rows": [-3, -2, -1, 0], "y": 0.14},
+		{"half": 3, "rows": [-2, -1, 0], "y": 0.42},
+		{"half": 2, "rows": [-1, 0], "y": 0.70},
+	]
+	for t in tiers:
+		var half: int = t["half"]
+		for gx in range(-half, half):
+			for gz in t["rows"]:
+				var pos := base + Vector3((float(gx) + 0.5) * 0.6, t["y"], (float(gz) + 0.5) * 0.6)
+				slab_xf[_stone_tone(gx * 5 + gz, int(t["y"] * 100.0))].append(Transform3D(Basis.IDENTITY, pos))
 
-	# 단상 + 앞쪽(-z)으로 낮아지는 계단.
-	var dais := MeshInstance3D.new()
-	var daisb := BoxMesh.new()
-	daisb.size = Vector3(3.6, 0.2, 1.0)
-	dais.mesh = daisb
-	dais.material_override = stone_dark
-	dais.position = base + Vector3(0, 0.1, 0)
-	add_child(dais)
-	for i in 3:
-		var step := MeshInstance3D.new()
-		var sb := BoxMesh.new()
-		sb.size = Vector3(3.0 - float(i) * 0.5, 0.12, 0.42)
-		step.mesh = sb
-		step.material_override = stone if i % 2 == 0 else stone_dark
-		step.position = base + Vector3(0, 0.06, -0.7 - float(i) * 0.42)
-		add_child(step)
+	# 2) 좌우 계단식 석탑(안쪽 5단, 바깥쪽 3단) + 상인방 — tier1 윗면(y=0.56)에서 시작.
+	for side in [-1.0, 1.0]:
+		for col in [{"x": 2.5, "n": 5}, {"x": 3.5, "n": 3}]:
+			for k in range(int(col["n"])):
+				var pos := base + Vector3(side * float(col["x"]) * 0.55, 0.56 + 0.275 + float(k) * 0.55, 0.0)
+				cube_xf[_stone_tone(int(side * col["x"] * 10.0), k)].append(Transform3D(Basis.IDENTITY, pos))
+	for cx in [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5]:
+		var pos := base + Vector3(cx * 0.55, 3.585, 0.0)
+		cube_xf[_stone_tone(int(cx * 10.0), 99)].append(Transform3D(Basis.IDENTITY, pos))
 
-	# 좌우 기둥을 개별 석재 블록 4단으로 쌓아 질감을 준다.
-	for sx in [-1.35, 1.35]:
-		for b in 4:
-			var block := MeshInstance3D.new()
-			var bb := BoxMesh.new()
-			bb.size = Vector3(0.55, 0.5, 0.55)
-			block.mesh = bb
-			block.material_override = stone if b % 2 == 0 else stone_dark
-			block.position = base + Vector3(sx + (0.04 if b % 2 == 0 else -0.04), 0.45 + float(b) * 0.5, 0)
-			add_child(block)
-	# 상인방 블록 3개.
-	for lx in [-0.8, 0.0, 0.8]:
-		var lintel := MeshInstance3D.new()
-		var lb := BoxMesh.new()
-		lb.size = Vector3(0.92, 0.5, 0.55)
-		lintel.mesh = lb
-		lintel.material_override = stone if int(lx) % 2 == 0 else stone_dark
-		lintel.position = base + Vector3(lx, 2.5, 0)
-		add_child(lintel)
+	for i in 4:
+		if not slab_xf[i].is_empty():
+			_multimesh_layer(tone_mats[i], slab, slab_xf[i])
+		if not cube_xf[i].is_empty():
+			_multimesh_layer(tone_mats[i], cube, cube_xf[i])
 
-	# 빛 코어 (납작한 구 = 포탈 면), 세로로 세워 +z 쪽을 향하게.
+	# 3) 파란 소용돌이 코어 — 석탑 사이 세로 쿼드. 셰이더 실패 시 발광 프리미티브.
 	_portal_core = MeshInstance3D.new()
-	var core := SphereMesh.new()
-	core.radius = 1.05
-	core.height = 2.1
-	_portal_core.mesh = core
-	_portal_core.material_override = _mat(Color(0.25, 0.6, 1.0), Color(0.3, 0.6, 1.0), 3.0)
-	_portal_core.scale = Vector3(1.0, 1.0, 0.18)
-	_portal_core.position = base + Vector3(0, 1.35, 0)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.0, 2.4)
+	_portal_core.mesh = quad
+	var pshader: Shader = load(PORTAL_SHADER) if ResourceLoader.exists(PORTAL_SHADER) else null
+	if pshader != null:
+		var pmat := ShaderMaterial.new()
+		pmat.shader = pshader
+		_portal_core.material_override = pmat
+	else:
+		_portal_core.material_override = _mat(Color(0.25, 0.6, 1.0), Color(0.3, 0.6, 1.0), 3.0)
+	_portal_core.position = base + Vector3(0, 1.9, 0.0)
 	add_child(_portal_core)
 
-	# 회전하는 발광 링.
+	# 회전하는 발광 링(코어 둘레).
 	_portal_ring = MeshInstance3D.new()
 	var torus := TorusMesh.new()
 	torus.inner_radius = 1.05
@@ -671,14 +648,22 @@ func _build_portal() -> void:
 	_portal_ring.mesh = torus
 	_portal_ring.material_override = _mat(Color(0.5, 0.85, 1.0), Color(0.5, 0.85, 1.0), 4.0)
 	_portal_ring.rotation_degrees = Vector3(90, 0, 0)  # 링 구멍이 +z를 향하도록
-	_portal_ring.position = base + Vector3(0, 1.35, 0)
+	_portal_ring.position = base + Vector3(0, 1.9, 0)
 	add_child(_portal_ring)
+
+	# 포탈이 주변 잔디·석재에 파란 빛을 흘린다(OmniLight는 gl_compatibility 안전).
+	var glow := OmniLight3D.new()
+	glow.position = base + Vector3(0, 1.6, 0)
+	glow.light_color = Color(0.35, 0.72, 1.0)
+	glow.light_energy = 3.5
+	glow.omni_range = 6.0
+	add_child(glow)
 
 	# 포탈 면에서 위로 피어오르는 푸른 빛 입자.
 	var motes := CPUParticles3D.new()
-	motes.amount = 22
+	motes.amount = 30
 	motes.lifetime = 2.2
-	motes.position = base + Vector3(0, 0.5, 0.0)
+	motes.position = base + Vector3(0, 0.7, 0.0)
 	motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	motes.emission_box_extents = Vector3(0.9, 0.1, 0.05)
 	motes.direction = Vector3(0, 1, 0)
@@ -703,14 +688,37 @@ func _build_portal() -> void:
 		rock_xf.append(Transform3D(Basis.from_euler(Vector3(0.15, sx, 0.1)), base + Vector3(sx, 0.16, -0.2)))
 	_multimesh_layer(_mat(Color(0.52, 0.53, 0.56)), deco_rock, rock_xf)
 
+# 포탈 석재 블록의 톤 인덱스(0..2=석재, 3=이끼) — _hash2 기반 결정론.
+static func _stone_tone(a: int, b: int) -> int:
+	var h := _hash2(a, b)
+	return 3 if h % 7 == 0 else h % 3
+
+# 파괴된 다리의 잔해 — 다리가 있던 칸에 부러진 널빤지 스텁이 반쯤 잠긴 채 비틀려 떠 있다.
+# 배치는 _hash2 결정론(리플레이/보드해시 안정). broken_bridge_rows가 비면 아무것도 안 그린다.
+func _build_broken_bridges() -> void:
+	if LaneConfig.broken_bridge_rows.is_empty():
+		return
+	var stub := BoxMesh.new()
+	stub.size = Vector3(0.55, 0.07, 0.4)
+	var xf: Array = []
+	var bc := LaneConfig.bridge_center()
+	for cz in LaneConfig.broken_bridge_rows:
+		var czi := int(cz)
+		for dx in range(-LaneConfig.BRIDGE_HALF, LaneConfig.BRIDGE_HALF + 1):
+			var h := _hash2(dx * 3 + 1, czi)
+			var zoff := -0.32 if h % 2 == 0 else 0.32  # 남/북 물가 쪽으로 밀려난 잔해
+			var tilt := float(h % 5 - 2) * 0.08
+			var pos := GridUtil.cell_to_world(bc + dx, czi, 0.0) + Vector3(float(h % 3 - 1) * 0.12, -0.055, zoff)
+			xf.append(Transform3D(Basis.from_euler(Vector3(tilt, float(h % 7) * 0.4, tilt * 0.5)), pos))
+	_multimesh_layer(_mat(Color(0.50, 0.36, 0.21)), stub, xf)
+
 func _process(_delta: float) -> void:
-	if _portal_sprite != null:
-		var s := 1.0 + sin(Time.get_ticks_msec() / 360.0) * 0.03
-		_portal_sprite.scale = Vector3(s, s, 1.0)
 	if _portal_ring != null:
 		_portal_ring.rotate_z(_delta * 1.2)
 	if _portal_core != null:
-		var pulse := 2.4 + sin(Time.get_ticks_msec() / 350.0) * 0.9
+		# 코어 맥동: 셰이더/프리미티브 어느 쪽이든 동작하도록 스케일로 준다.
+		var s := 1.0 + sin(Time.get_ticks_msec() / 350.0) * 0.05
+		_portal_core.scale = Vector3(s, s, 1.0)
 		var mat := _portal_core.material_override as StandardMaterial3D
-		if mat != null:
-			mat.emission_energy_multiplier = pulse
+		if mat != null:  # 셰이더 폴백(발광 프리미티브)일 때만 발광 맥동.
+			mat.emission_energy_multiplier = 2.4 + sin(Time.get_ticks_msec() / 350.0) * 0.9

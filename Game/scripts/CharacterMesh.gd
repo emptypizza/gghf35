@@ -28,6 +28,7 @@ const NATIVE_HEIGHT := {
 	"res://scripts/glbs/Crow.glb": 43.7,
 	"res://scripts/glbs/Boogeyman 01.glb": 113.1,
 	"res://scripts/Test Ch.glb": 41.3,
+	"res://scripts/glbs/goblin.glb": 0.96,  # 절차 복셀(build_goblin_glb.gd), export 시 AABB 실측.
 }
 const FALLBACK_NATIVE_H := 45.0
 const DEFAULT_IDLE := ["Idle", "Idle01", "Idle02"]

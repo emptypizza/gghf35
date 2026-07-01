@@ -27,16 +27,16 @@ const ENEMY_STRONG_GLB := "res://scripts/glbs/Boogeyman 01.glb"
 const STRONG_HEIGHT := 1.6
 const MODEL_YAW_OFFSET := PI
 
-# 일반 몬스터 glb 후보(sam_3_3d 등 image→3D 산출 정적 메시). 빌보드 스프라이트와 달리 3D라
-# 이동 방향으로 회전(_process)해 "방향별" 외형이 자연스럽게 나온다. 애니가 없는 정적 메시는
-# _process에서 절차적 bob/breathing으로 생동감을 준다. 파일이 있는 것만 골라 쓰고, 하나도
-# 없으면 스프라이트로 폴백 → glb를 glbs/에 떨궈 넣기만 하면 자동 활성화(Enemy.gd 무수정).
+# 일반 몬스터 "종(species)" 목록 — 각 종은 glb(디스크에 있으면 우선, 방향 회전+bob으로 3D)
+# 또는 픽셀 시트로 렌더된다. 종 단위로 고르므로 goblin.glb만 있어도 slime/skeleton/bat은
+# 시트를 유지해 다양성이 산다. glb를 glbs/에 떨궈 넣기만 하면 그 종만 자동 3D 업그레이드
+# (Enemy.gd 무수정 — 현재 goblin.glb는 build_goblin_glb.gd 절차 복셀, AI 생성물로 교체 가능).
 # native 높이는 glb마다 제각각이라 CharacterMesh.NATIVE_HEIGHT에 실측값을 등록해야 한다.
-const NORMAL_GLBS := [
-	{"glb": "res://scripts/glbs/goblin.glb", "height": 1.15, "flying": false},
-	{"glb": "res://scripts/glbs/slime.glb", "height": 0.9, "flying": false},
-	{"glb": "res://scripts/glbs/skeleton.glb", "height": 1.25, "flying": false},
-	{"glb": "res://scripts/glbs/bat.glb", "height": 0.8, "flying": true},
+const SPECIES := [
+	{"glb": "res://scripts/glbs/goblin.glb", "height": 1.15, "flying": false, "sheet": "res://scripts/gen/goblin/sheet-transparent.png"},
+	{"glb": "res://scripts/glbs/slime.glb", "height": 0.9, "flying": false, "sheet": "res://scripts/gen/slime/sheet-transparent.png"},
+	{"glb": "res://scripts/glbs/skeleton.glb", "height": 1.25, "flying": false, "sheet": "res://scripts/gen/skeleton/sheet-transparent.png"},
+	{"glb": "res://scripts/glbs/bat.glb", "height": 0.8, "flying": true, "sheet": "res://scripts/gen/bat/sheet-transparent.png"},
 ]
 const FLYING_GLB_Y := 1.0  # 비행 glb 몸통 기준 높이(그림자는 지면 유지 → 부양감).
 
@@ -77,29 +77,34 @@ func _build_visual() -> void:
 	# 강한 적(보스): Boogeyman 3D 메시 유지(크고 애니 보유 — 목업의 검은 거미형 보스와 일치).
 	if is_strong and _build_glb():
 		return
-	# 일반 몹: 픽셀 시트(goblin/slime/skeleton/bat) 우선 → 목업의 균일 픽셀아트 룩과 일치.
-	# (AI 몬스터 glb는 디스크에 없어 예전엔 매끈한 Boogeyman을 재활용했고, 그게 가장 큰 스타일 충돌이었다.)
-	# 시트가 하나도 없을 때만 glb/프리미티브로 폴백한다.
-	if not is_strong and _build_sprite(false):
+	# 일반 몹: 종 단위 선택 — 그 종의 glb가 있으면 3D(방향 회전+bob), 없으면 그 종의 픽셀 시트.
+	if not is_strong and _build_species():
 		return
-	if not is_strong and _build_normal_glb():
+	# 종 에셋이 하나도 없을 때만: Boogeyman 재활용(지상)/bat 시트(비행) → 프리미티브.
+	if not is_strong and _build_reuse_glb():
 		return
-	# 여기 도달: 강한적 glb 실패, 또는 일반몹 시트/ glb 모두 실패 → 스프라이트/프리미티브.
 	if _build_sprite(is_strong, "" if is_strong else BAT_SHEET):
 		return
 	_build_primitive(is_strong)
 
-# 일반 몹 메시: ① 생성된 AI 몬스터 glb(디스크에 있으면) 우선 → ② 재활용 폴백(지상=작은 Boogeyman
-# glb, 비행은 false 반환 → 호출부가 bat 스프라이트). _model이 세팅되면 _process가 이동 방향으로
-# 회전시킨다(방향별). 정적 메시(애니 없음)면 _bob=true로 _process가 절차적 bob/breathing을 준다.
-func _build_normal_glb() -> bool:
+# 일반 몹 메시: SPECIES에서 에셋(glb 또는 시트)이 있는 종을 랜덤으로 골라 렌더한다.
+# glb가 있으면 우선(_model 세팅 → _process가 이동 방향 회전, 정적 메시는 절차 bob),
+# 없으면 그 종의 시트. glb 로드 실패 시 같은 종의 시트로 한 번 더 폴백한다.
+func _build_species() -> bool:
 	var avail: Array = []
-	for m in NORMAL_GLBS:
-		if ResourceLoader.exists(m["glb"]):
-			avail.append(m)
-	if not avail.is_empty():
-		return _build_glb_entry(avail[randi() % avail.size()])
-	# 재활용 폴백: 일부는 비행 bat 스프라이트(false 반환 → _build_visual이 처리), 나머지는 지상 Boogeyman.
+	for s in SPECIES:
+		if ResourceLoader.exists(String(s["glb"])) or ResourceLoader.exists(String(s["sheet"])):
+			avail.append(s)
+	if avail.is_empty():
+		return false
+	var chosen: Dictionary = avail[randi() % avail.size()]
+	if ResourceLoader.exists(String(chosen["glb"])) and _build_glb_entry(chosen):
+		return true
+	return _build_sprite(false, String(chosen["sheet"]))
+
+# 종 에셋이 전무할 때의 재활용 폴백: 일부는 비행 bat 스프라이트(false 반환 → 호출부가 처리),
+# 나머지는 지상 Boogeyman을 작게(1.1) 써서 "방향별 3D"를 유지한다.
+func _build_reuse_glb() -> bool:
 	if randf() < FLYING_REUSE_CHANCE:
 		return false
 	return _build_glb_entry({"glb": REUSE_GROUND_GLB, "height": REUSE_GROUND_HEIGHT, "flying": false})
