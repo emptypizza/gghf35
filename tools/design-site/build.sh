@@ -29,6 +29,7 @@ touch "$ROOT/Game/build/.gdignore" # keep Godot from importing build artifacts
 sips -s format jpeg -s formatOptions 80 "$ROOT/mokup1.png" \
   --out "$OUT/assets/mokup1.jpg" >/dev/null
 cp "$ROOT/Game/docs/features/260627-gilgeonneo-yongsadeul-mockup/mockup-ingame.png" "$OUT/assets/"
+cp "$SRC"/diagrams/*.svg "$OUT/assets/" # pre-rendered mermaid infographics (source: wiki/*.md)
 cp "$SRC/_headers" "$OUT/_headers"
 
 # 3. Overview section, then manifest-driven doc sections + sidebar nav.

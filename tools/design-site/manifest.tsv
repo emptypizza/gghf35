@@ -1,4 +1,5 @@
 # slug	group	nav title	markdown path (repo-relative)
+infographics	설계	인포그래픽 요약	tools/design-site/infographics.md
 design	설계	게임 설계서 (단일 진실)	Game/docs/features/260614-grail-escort-prototype/design.md
 plan	설계	프로토타입 구현 계획	Game/docs/features/260614-grail-escort-prototype/plan.md
 mockup	마일스톤	길건너용사들 목업 기획	Game/docs/features/260627-gilgeonneo-yongsadeul-mockup/plan.md
