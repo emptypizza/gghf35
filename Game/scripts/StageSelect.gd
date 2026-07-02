@@ -18,11 +18,18 @@ func _ready() -> void:
 	summary.offset_bottom = 310
 	add_child(summary)
 
+	# 레벨이 10개(levels.json)라 한 줄 세로 나열이 화면을 넘친다 → 2열 그리드.
+	# 행 높이는 레벨 수에 맞춰 적응(하단 back 버튼 영역은 침범하지 않는다).
 	var unlocked := SaveManager.get_unlocked_stage()
-	var y := 480.0
-	for i in StageState.count():
-		_make_stage_card(i, i <= unlocked, y)
-		y += 280.0
+	var n := StageState.count()
+	var rows := int(ceil(float(n) / 2.0))
+	var top := 440.0
+	var avail := float(GameConfig.DESIGN_HEIGHT) - top - 240.0  # 하단 back 버튼 여유
+	var row_h := minf(280.0, avail / maxf(float(rows), 1.0))
+	for i in n:
+		var col := i % 2
+		var row := i / 2
+		_make_stage_card(i, i <= unlocked, col, top + float(row) * row_h, row_h - 26.0)
 
 	var back := MenuUI.button(self, "◀ 타이틀", 44, MenuUI.BLUE)
 	back.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -34,14 +41,16 @@ func _ready() -> void:
 		AudioManager.sfx("button")
 		get_tree().change_scene_to_file("res://Title.tscn"))
 
-func _make_stage_card(index: int, unlocked: bool, y: float) -> void:
+func _make_stage_card(index: int, unlocked: bool, col: int, y: float, card_h: float) -> void:
+	# 2열 그리드 카드: 디자인 폭 1080 기준 좌우 여백 60, 열 간격 40 → 카드 폭 460.
 	var btn := Button.new()
 	btn.disabled = not unlocked
-	var label := "%d.  %s" % [index + 1, StageState.stage_name(index)]
+	btn.clip_text = true
+	var label := "%d. %s" % [index + 1, StageState.stage_name(index)]
 	if not unlocked:
-		label = "[ 잠김 ]  " + StageState.stage_name(index)
+		label = "%d. [잠김] %s" % [index + 1, StageState.stage_name(index)]
 	btn.text = label
-	btn.add_theme_font_size_override("font_size", 56)
+	btn.add_theme_font_size_override("font_size", 40)
 	btn.add_theme_color_override("font_color", Color(0.98, 0.98, 0.92))
 	btn.add_theme_color_override("font_disabled_color", Color(0.7, 0.72, 0.68))
 	var base := MenuUI.GREEN if unlocked else Color(0.30, 0.34, 0.30)
@@ -49,11 +58,11 @@ func _make_stage_card(index: int, unlocked: bool, y: float) -> void:
 	btn.add_theme_stylebox_override("hover", MenuUI.box(base.lightened(0.1), 26, Color(1, 1, 1, 0.7), 4))
 	btn.add_theme_stylebox_override("pressed", MenuUI.box(base.darkened(0.15), 26))
 	btn.add_theme_stylebox_override("disabled", MenuUI.box(Color(0.24, 0.28, 0.24, 0.9), 26, Color(0.5, 0.5, 0.5, 0.4), 3))
-	btn.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	btn.offset_left = 140
-	btn.offset_right = -140
+	btn.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	btn.offset_left = 60.0 + float(col) * 500.0
+	btn.offset_right = btn.offset_left + 460.0
 	btn.offset_top = y
-	btn.offset_bottom = y + 200
+	btn.offset_bottom = y + card_h
 	if unlocked:
 		btn.pressed.connect(func() -> void:
 			AudioManager.sfx("button")
