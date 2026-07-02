@@ -27,7 +27,7 @@ class Hero:
 const DEFS := [
 	{"id": "ravi", "name": "용병W", "color": Color(0.45, 0.62, 0.95), "glb": "res://scripts/glbs/Warrior 01.glb",
 		"portrait": "res://assets/portraits/ravi.png", "badge": Color(0.30, 0.45, 0.85), "icon": "sword"},
-	{"id": "sohee", "name": "용병S", "color": Color(0.95, 0.55, 0.72), "glb": "res://scripts/glbs/Healer 01.glb",
+	{"id": "sohee", "name": "용병S", "color": Color(0.95, 0.55, 0.72), "glb": "res://assets/Gatpa.glb",
 		"portrait": "res://assets/portraits/sohee.png", "badge": Color(0.85, 0.35, 0.55), "icon": "heart"},
 	{"id": "aron", "name": "용병D", "color": Color(0.85, 0.45, 0.28), "glb": "res://scripts/glbs/Wizard 01.glb",
 		"portrait": "res://assets/portraits/aron.png", "badge": Color(0.70, 0.40, 0.22), "icon": "staff"},

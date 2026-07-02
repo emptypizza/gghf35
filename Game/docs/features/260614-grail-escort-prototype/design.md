@@ -132,8 +132,8 @@ Game/
     shaders/water.gdshader # (신규, 2026-06-28) GLES3-safe spatial. 월드 좌표 기반 seamless 파도+포말 발광. 강 타일 단일 배치
     MoveGuide.gd         # (신규, 2026-06-28) class_name MoveGuide. 플레이어 발밑 흰 하이라이트 박스 reticle(4변, 맥동). 시각 전용, GameManager가 attach(player)
     Log.gd               # (신규) 강 통나무 드리프트 플랫폼(래핑), 탑승 판정, 물 위 bob 시각 피드백
-    HeroRoster.gd        # (신규) 영웅 데이터(라비→Warrior / 소희→Healer / 아론→Wizard) + portrait_path·badge_color·role_icon. 활성영웅·레벨은 SaveManager 영속, 라이브 교체 가능
-    CharacterMesh.gd     # (신규) glbs/ 복셀 캐릭터를 타일 기준으로 정규화(고정 스케일+Idle 루프), pivot 래핑 로더
+    HeroRoster.gd        # (신규) 영웅 데이터(라비→Warrior / 소희→Gatpa(assets/) / 아론→Wizard) + portrait_path·badge_color·role_icon. 활성영웅·레벨은 SaveManager 영속, 라이브 교체 가능
+    CharacterMesh.gd     # (신규) glbs/·assets/ 복셀 캐릭터를 타일 기준으로 정규화(고정 스케일+Idle 루프), pivot 래핑 로더. native 실측 높이는 NATIVE_HEIGHT 등록 필수
     Grail.gd             # 연속 전진, HP, 무적, Win/Death 신호 — 비주얼은 성배마차(몸체+캐노피+바퀴+발광 성배)만. 호위 동행은 Grail이 만들지 않고, GameManager가 카드 소환 시 마차에 attach(상시 동행 아님)
     Player.gd            # 4방향 grid hop(키 입력 트리거), 넉백 충돌, 통나무 탑승(ride)/익사 복귀(splash_reset). 메시=흰머리 기사 4방향 빌보드 스프라이트(gen/hero/, 방향별 텍스처 스왑), 없으면 영웅 glb(pivot) 폴백. rebuild_visual()로 라이브 교체
     Enemy.gd             # 연속 직각 그리드 추적(스테이지 속도배수, 지상=LaneConfig.ground_step로 강은 다리 우회 / 박쥐=_flying 물 위 직진+부양), 충돌 판정(1칸 넉백). 메시=일반몹→스프라이트 4종 랜덤(고블린 `gen/goblin/`은 higgsfield 생성 로우폴리 3D를 게임 카메라 부감(~35°) 각도로 렌더한 빌보드 시트, 2×2 호흡 idle, 진행 x부호로 `flip_h`) / 강한적→Boogeyman glb, 폴백=프리미티브
