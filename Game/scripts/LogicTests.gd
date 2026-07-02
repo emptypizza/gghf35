@@ -109,7 +109,27 @@ func _ready() -> void:
 	_check("broken-bridge-ground-sidles", LaneConfig.ground_step(Vector2i(bcol - 3, 16), Vector2i(bcol, 20)) == Vector2i(1, 0))
 	_check("broken-bridge-first-band-intact", not LaneConfig.is_drown_cell(bcol, 6) and LaneConfig.ground_step(Vector2i(bcol, 5), Vector2i(bcol, 9)) == Vector2i(0, 1))
 	LaneConfig.broken_bridge_rows = []
-	_check("stage0-breaks-second-bridge", Array(StageState.STAGES[0].get("broken_bridges", [])) == [17, 18])
+
+	# 레벨 JSON(levels.json): 폴백이 아닌 10+레벨이 로드되고, 스키마가 유효하며(이름·수치
+	# 범위·broken_bridges는 int로 정규화된 강 행), 레벨1은 기존 동작(두 번째 강 밴드 다리
+	# 파괴, spawn 3.0/max 4)을 보존한다 — 에디터(levels.html)가 내보낸 파일의 계약 게이트.
+	_check("levels-json-loads", StageState.count() >= 10)
+	var lv_ok := true
+	for lv in StageState.stages():
+		if String(lv.get("name", "")).is_empty():
+			lv_ok = false
+		if float(lv.get("spawn_interval", 0.0)) <= 0.0 or int(lv.get("max_enemies", 0)) < 1:
+			lv_ok = false
+		var sc := float(lv.get("strong_chance", -1.0))
+		if sc < 0.0 or sc > 1.0 or float(lv.get("enemy_speed_mul", 0.0)) <= 0.0:
+			lv_ok = false
+		for b in lv.get("broken_bridges", []):
+			if not (b is int) or not LaneConfig.is_water(int(b)):
+				lv_ok = false
+	_check("levels-schema", lv_ok)
+	_check("levels-stage1-compat", Array(StageState.stages()[0].get("broken_bridges", [])) == [17, 18]
+		and is_equal_approx(float(StageState.stages()[0]["spawn_interval"]), 3.0)
+		and int(StageState.stages()[0]["max_enemies"]) == 4)
 
 	# 절차 복셀 고블린 glb가 존재하고 CharacterMesh.build가 pivot을 돌려주는지
 	var gob := CharacterMesh.build("res://scripts/glbs/goblin.glb", 1.15)
@@ -206,6 +226,27 @@ func _ready() -> void:
 	ec_esc.free()
 	ec_esc2.free()
 	ec_grail.free()
+
+	# Spine GDExtension(4.2, Game/bin/): 확장 로드 + ONIGIRL00 반입 스켈레톤 데이터 검증.
+	# 클래스 참조는 전부 문자열(ClassDB) — 확장이 빠져도 이 스크립트 파싱은 성공하고 테스트만 FAIL.
+	# headless에선 load("*.spatlas")가 텍스처를 안 채우므로 명시 API(load_from_atlas_file)를 쓴다.
+	_check("spine-extension-loaded", ClassDB.class_exists("SpineSprite") and ClassDB.class_exists("SpineSkeletonDataResource"))
+	var sp_ok := false
+	var sp_anims: Array = []
+	if ClassDB.class_exists("SpineSkeletonDataResource"):
+		var sp_atlas: Object = ClassDB.instantiate("SpineAtlasResource")
+		var sp_skel: Object = ClassDB.instantiate("SpineSkeletonFileResource")
+		if sp_atlas.load_from_atlas_file("res://assets/onigirl/onigirl/export2/onigirl_front.spatlas") == OK \
+				and sp_skel.load_from_file("res://assets/onigirl/onigirl/export2/onigirl_front.spskel") == OK:
+			var sp_data: Object = ClassDB.instantiate("SpineSkeletonDataResource")
+			sp_data.set_atlas_res(sp_atlas)
+			sp_data.set_skeleton_file_res(sp_skel)
+			sp_data.update_skeleton_data()
+			sp_ok = sp_data.is_skeleton_data_loaded()
+			if sp_ok:
+				for sp_a in sp_data.get_animations():
+					sp_anims.append(sp_a.get_name())
+	_check("spine-onigirl-loads", sp_ok and sp_anims.size() > 0)
 
 	print("[selftest] ALL PASS" if _fail == 0 else "[selftest] %d FAIL" % _fail)
 	get_tree().quit(0 if _fail == 0 else 1)

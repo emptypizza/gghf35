@@ -1,7 +1,7 @@
 # Godot
 .godot/
-# .NET
+# .NET (legacy; project is pure GDScript now)
 .mono/
-bin/
 obj/
 *.user
+# NOTE: bin/ is NOT ignored — Game/bin/ holds the spine-godot GDExtension binaries (tracked, LFS)

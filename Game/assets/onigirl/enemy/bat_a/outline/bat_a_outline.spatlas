@@ -1,0 +1,10 @@
+bat_a_outline.png
+size:64,21
+filter:Nearest,Nearest
+pma:true
+front/bat1
+bounds:2,2,32,17
+offsets:11,16,54,56
+front/bat2
+bounds:36,3,26,16
+offsets:14,16,54,56

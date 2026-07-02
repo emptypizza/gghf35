@@ -6,3 +6,13 @@ Game/assets/*.glb filter=lfs diff=lfs merge=lfs -text
 
 # glbs/ subfolder — large .glb via LFS (tiny png/import stay in regular git)
 Game/scripts/glbs/*.glb filter=lfs diff=lfs merge=lfs -text
+
+# ONIGIRL00 imported assets — Photoshop source art via LFS (** matches subfolders)
+Game/assets/onigirl/**/*.psd filter=lfs diff=lfs merge=lfs -text
+
+# spine-godot GDExtension binaries (per-platform shared libs / frameworks / wasm)
+Game/bin/**/*.so filter=lfs diff=lfs merge=lfs -text
+Game/bin/**/*.dll filter=lfs diff=lfs merge=lfs -text
+Game/bin/**/*.wasm filter=lfs diff=lfs merge=lfs -text
+Game/bin/**/libspine_godot.macos.* filter=lfs diff=lfs merge=lfs -text
+Game/bin/**/libspine_godot.ios.* filter=lfs diff=lfs merge=lfs -text
