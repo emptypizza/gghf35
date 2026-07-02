@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart TD
-    T["🏰 Title<br/>길건너용사들"] --> S["🗺️ Stage Select<br/>3스테이지 (난이도=스폰 압박)"]
+    T["🏰 Title<br/>길건너용사들"] --> S["🗺️ Stage Select<br/>10스테이지 — levels.json (난이도=스폰 압박)"]
     S --> P["▶️ Playing (실시간, 입력 대기 없음)"]
     P --> G["🛒 성배마차: +z 자동 전진 (≈0.667 u/s)"]
     P --> H["⚔️ 용사: 4방향 1타일 hop<br/>(WASD/방향키/스와이프)"]

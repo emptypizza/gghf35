@@ -8,7 +8,7 @@
 | **공식 게임명** | 길건너용사들 (영문: Crossy Heroes) |
 | **부제** | 메그러스스토리 (영문: Magrous Story — Android 앱 라벨) |
 | **엔진** | Godot 4.7, GDScript, 3D (모바일 세로 1080×1920) |
-| **셀프테스트** | 헤드리스 45/45 PASS |
+| **셀프테스트** | 헤드리스 55/55 PASS |
 | **기획 매뉴얼 사이트** | https://nordic-design-manual.netlify.app |
 
 ## 페이지

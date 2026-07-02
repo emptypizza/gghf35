@@ -1,6 +1,6 @@
 # 시스템 아키텍처
 
-> 28개 GDScript · 3,978줄 · 씬 4개. 씬은 최소 구조(루트+스크립트)이고 액터·UI는 코드로 동적 생성.
+> 27개 GDScript · 4,122줄 · 씬 4개. 씬은 최소 구조(루트+스크립트)이고 액터·UI는 코드로 동적 생성.
 
 ## 구조도
 
@@ -54,5 +54,5 @@ glb=blob — 이라 모바일 `gl_compatibility`에서도 동일하게 보인다
 
 ## 테스트 하네스
 
-`Tests.tscn` → `LogicTests.gd`, 헤드리스 **45/45 PASS** (RNG 없는 결정론 검증):
+`Tests.tscn` → `LogicTests.gd`, 헤드리스 **55/55 PASS** (RNG 없는 결정론 검증):
 `godot --headless --path Game res://Tests.tscn` → `[selftest] ALL PASS`, exit 0.

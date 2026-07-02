@@ -6,7 +6,11 @@
 #
 # Sources in this directory:
 #   manifest.tsv     ordered doc list: slug <TAB> group <TAB> nav title <TAB> md path
+#                    (includes wiki/*.md summary pages; their ```mermaid blocks are
+#                    swapped for the pre-rendered diagrams/*.svg — see svgs_for_slug)
 #   overview.md      hand-written overview/status section (keep its numbers current)
+#   diagrams/*.svg   pre-rendered mermaid (source: wiki/*.md; re-render on change:
+#                    npx -y @mermaid-js/mermaid-cli -i block.mmd -o diagrams/X.svg -t dark -b transparent)
 #   _headers         Netlify headers, copied verbatim
 #   template/        page shell (head.html ends at <div class="layout">)
 #
@@ -32,9 +36,41 @@ cp "$ROOT/Game/docs/features/260627-gilgeonneo-yongsadeul-mockup/mockup-ingame.p
 cp "$SRC"/diagrams/*.svg "$OUT/assets/" # pre-rendered mermaid infographics (source: wiki/*.md)
 cp "$SRC/_headers" "$OUT/_headers"
 
+# Level design tool: static editor page + the live level data it edits.
+# levels.html fetches ./levels.json at load, so ship the current game data with the site.
+cp "$SRC/levels.html" "$OUT/levels.html"
+cp "$ROOT/Game/levels/levels.json" "$OUT/levels.json"
+
+# Wiki summary pages embed mermaid diagrams; the site ships them as the
+# pre-rendered SVGs above. One SVG per ```mermaid block, in document order.
+svgs_for_slug() {
+  case "$1" in
+    wiki-design)     echo "core-loop.svg board-lanes.svg" ;;
+    wiki-arch)       echo "architecture.svg signals.svg" ;;
+    wiki-milestones) echo "timeline.svg" ;;
+    wiki-backlog)    echo "backlog-quadrant.svg" ;;
+    *)               echo "" ;;
+  esac
+}
+
 # 3. Overview section, then manifest-driven doc sections + sidebar nav.
 TAB="$(printf '\t')"
-NAV='<div class="nt">문서</div><a href="#overview">개요 · 현황</a>'
+
+# Cross-doc links: any href pointing at a manifest'd markdown file becomes that
+# doc's section anchor, so docs link within the single page instead of 404ing.
+LINKSED=""
+while IFS="$TAB" read -r slug group title path; do
+  case "$slug" in ''|'#'*) continue ;; esac
+  suffix="$(basename "$(dirname "$path")")/$(basename "$path")"
+  LINKSED="$LINKSED -e s|href=\"[^\"]*${suffix}\"|href=\"#${slug}\"|g"
+  case "$path" in wiki/*) # wiki pages link to siblings by bare filename
+    LINKSED="$LINKSED -e s|href=\"$(basename "$path")\"|href=\"#${slug}\"|g" ;;
+  esac
+done < "$SRC/manifest.tsv"
+LINKSED="$LINKSED -e s|href=\"[^\"]*Home\.md\"|href=\"#overview\"|g" # merged into overview
+
+NAV='<div class="nt">도구</div><a href="levels.html">레벨 에디터 ↗</a>'
+NAV="$NAV"'<div class="nt">문서</div><a href="#overview">개요 · 현황</a>'
 SECTIONS="<section class=\"doc\" id=\"overview\"><h1>개요 · 현황</h1>$("$PANDOC" -f markdown -t html --wrap=none "$SRC/overview.md")</section>"
 GROUP=""
 while IFS="$TAB" read -r slug group title path; do
@@ -43,7 +79,26 @@ while IFS="$TAB" read -r slug group title path; do
     NAV="$NAV<div class=\"nt\">$group</div>"
     GROUP="$group"
   fi
-  body="$("$PANDOC" -f markdown -t html --wrap=none --id-prefix="${slug}-" "$ROOT/$path")"
+  src_md="$ROOT/$path"
+  svgs="$(svgs_for_slug "$slug")"
+  if [ -n "$svgs" ]; then
+    tmp_md="$(mktemp -t design-site-doc)"
+    awk -v svgs="$svgs" '
+      BEGIN { n = split(svgs, S, " ") }
+      /^```mermaid/ { inm = 1; i++
+        if (i <= n) printf "<img src=\"assets/%s\" alt=\"인포그래픽 다이어그램\" style=\"width:100%%;height:auto\">\n", S[i]
+        next }
+      inm && /^```/ { inm = 0; next }
+      inm { next }
+      { print }
+      END { if (i != n) {
+        printf "ERROR: %s: %d mermaid block(s) but %d mapped SVG(s)\n", FILENAME, i, n > "/dev/stderr"
+        exit 1 } }
+    ' "$src_md" > "$tmp_md"
+    src_md="$tmp_md"
+  fi
+  body="$("$PANDOC" -f markdown -t html --wrap=none --id-prefix="${slug}-" "$src_md" | sed $LINKSED)"
+  [ -n "$svgs" ] && rm -f "$tmp_md"
   # Sidebar sublinks from the doc's h2 headings (inline tags stripped from titles).
   subs="$(printf '%s\n' "$body" \
     | grep -o '<h2 id="[^"]*"[^>]*>.*</h2>' \
@@ -58,9 +113,11 @@ while IFS="$TAB" read -r slug group title path; do
   SECTIONS="$SECTIONS<section class=\"doc\" id=\"$slug\">$banner$body</section>"
 done < "$SRC/manifest.tsv"
 
-# 4. Drift check: every feature doc must be listed in the manifest.
-find "$ROOT/Game/docs/features" -name '*.md' | sort | while read -r md; do
+# 4. Drift check: every feature doc and wiki page must be listed in the manifest.
+#    (wiki/Home.md is exempt: its content is merged into the overview section.)
+find "$ROOT/Game/docs/features" "$ROOT/wiki" -name '*.md' | sort | while read -r md; do
   rel="${md#"$ROOT"/}"
+  [ "$rel" = "wiki/Home.md" ] && continue
   grep -qF "$rel" "$SRC/manifest.tsv" \
     || echo "WARN: doc missing from manifest: $rel" >&2
 done
