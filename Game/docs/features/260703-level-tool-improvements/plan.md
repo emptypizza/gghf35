@@ -11,7 +11,8 @@ created: 2026-07-03
 
 - 원칙: vanilla JS 단일 파일 유지 · bash 3.2 · 정적 Netlify · 한국어 UI ·
   LogicTests 그린 유지(`levels-stage1-compat`이 레벨 1 수치를 고정).
-- **Phase 1(툴 전용 퀵윈)은 본 문서와 같은 날 구현** — 아래 각 항목에 상태 표기.
+- **Phase 1(툴 전용 퀵윈)과 Phase 2(계약 경화)는 본 문서와 같은 날 구현** — 아래 각 항목에 상태 표기.
+  (Phase 1: 커밋 `8364259` / Phase 2: 커밋 `b15454a`. 남은 것은 Phase 3뿐.)
 
 ## 감사에서 확인된 문제 (근거 요약)
 
@@ -37,8 +38,8 @@ created: 2026-07-03
 | ③ | undo/redo(스택 50) + 제너레이터 confirm | 1 | 低 | 구현 |
 | ④ | build.sh 드리프트 하드 게이트 + DEFAULT_DATA 빌드타임 주입 | 1 | 中 | 구현 |
 | ⑤ | 보드 클릭으로 파괴 다리 토글 | 1 | 低 | 구현 |
-| ⑥ | 미지 필드 보존(제너레이터 + StageState passthrough) — ⑨⑩의 전제 | 2 | 低 | 계획 |
-| ⑦ | 검증 단일화 — `StageState.validate_level()` 신설, 테스트·툴이 미러 | 2 | 中 | 계획 |
+| ⑥ | 미지 필드 보존(제너레이터 + StageState passthrough) — ⑨⑩의 전제 | 2 | 低 | 구현 |
+| ⑦ | 검증 단일화 — `StageState.validate_level()` 신설, 테스트·툴이 미러 | 2 | 中 | 구현 |
 | ⑧ | 정직한 난이도 모델(스폰압력 가중) + 단조성 린트 | 1 | 低 | 구현 |
 | ⑨ | 레벨별 레인 밴드(river_bands/path_rows/bridge_half) — active_* 주입 | 3 | 高 | 계획 |
 | ⑩ | 레벨별 몹 종 가중/통나무 수/보상 | 3 | 中 | 계획 |

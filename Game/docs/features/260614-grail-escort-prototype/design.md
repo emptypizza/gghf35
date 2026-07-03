@@ -143,14 +143,14 @@ Game/
     Enemy.gd             # 연속 직각 그리드 추적(스테이지 속도배수, 지상=LaneConfig.ground_step로 강은 다리 우회 / 박쥐=_flying 물 위 직진+부양), 충돌 판정(1칸 넉백). 메시=일반몹→스프라이트 4종 랜덤(고블린 `gen/goblin/`은 higgsfield 생성 로우폴리 3D를 게임 카메라 부감(~35°) 각도로 렌더한 빌보드 시트, 2×2 호흡 idle, 진행 x부호로 `flip_h`) / 강한적→Boogeyman glb, 폴백=프리미티브
     Hud.gd               # 목업 HUD: 상단(Guardian/HP바/스코어/BEST/코인) + 하단 영웅카드(포트레이트 `assets/portraits/<id>.png`(higgsfield 생성 로우폴리 카드아트)·없으면 역할아이콘 폴백, 탭=호위 NPC 소환/해제, 카드에 소환/호위 중 표식 → hero_summon_toggled) + 편집(코인 레벨업 + "선택"=활성 영웅 교체 hero_selected) + 스와이프/드래그. OS 이모지→노드 아이콘(Polygon2D 검/하트/지팡이, 드로운 금화)
     WindowFit.gd         # autoload: 데스크톱 창을 9:16으로 리사이즈(모바일/헤드리스 비활성)
-    LogicTests.gd        # GridUtil + LaneConfig(강 우회 ground_step 포함) + Log/강 + 적·기사 스프라이트 + 물셰이더/MoveGuide + 로스터/보드해시/HUD카드/결과 오버레이 + Spine 확장/스켈레톤 로드 헤드리스 셀프테스트, Tests.tscn으로 실행(59/59 PASS)
+    LogicTests.gd        # GridUtil + LaneConfig(강 우회 ground_step 포함) + Log/강 + 적·기사 스프라이트 + 물셰이더/MoveGuide + 로스터/보드해시/HUD카드/결과 오버레이 + 코어 전투/성배 피해/익사 라이브 경로 + 세이브 병합 + 레벨 검증자/스폰 물 리젝트 + Spine 확장/스켈레톤 로드 헤드리스 셀프테스트, Tests.tscn으로 실행(75/75 PASS)
 ```
 
 - **autoload 4종**(project.godot 순서): `SaveManager` → `StageState` → `AudioManager` → `WindowFit`. SaveManager를 먼저 둬 AudioManager가 사운드 설정을 읽을 수 있게 한다.
 - **스크래치 폴더 주의**: `Game/scripts/newexperment/`는 2D 에셋 실험용으로 `.gitignore` 처리(게임이 쓰는 오디오는 `Game/audio/`로 편입). 루트 스크린샷도 ignore.
 
 - 화면 흐름: `Title` → `Stage Select`(스테이지 10 — levels.json) → `Play` → **결과 오버레이**(승=`도착!`/패=`임무 실패`, `GameConfig.TEXT_RESULT_*`)에서 **다시 하기**(같은 판 in-place 재시작 `GameManager._restart`) 또는 **스테이지 선택**(`StageSelect.tscn` 복귀). 결과 오버레이는 `Hud`가 코드-빌드하는 풀스크린 딤 배경(`mouse_filter STOP` — 탭이 보드 제스처로 새지 않음) + 중앙 패널(타이틀·요약·버튼 2개, `process_mode ALWAYS`)이며, 버튼이 `retry_pressed`/`menu_pressed`를 emit해 `GameManager`(`:51-52` 연결)로 이어진다. `show_result`가 오버레이를 채우고 표시, `hide_result`가 숨기며 `result_visible`이 실가시성을 반환한다(2026-07-03 구현 — 이전엔 `show_result`가 요약 문자열만 저장하고 `result_visible`이 `false` 하드코딩이라 게임오버가 막다른 길이었다). 시작 씬은 `res://Title.tscn`이며, 화면 스크립트는 씬에 UI 자식을 저장하지 않고 `_Ready()`에서 코드로 빌드한다. 메뉴 화면(`Title`/`StageSelect`)은 `Hud`와 동일하게 `CanvasLayer` 루트 아래 중앙 정렬 `Control` 자식을 둔다.
-- 적 스폰: 성배(마차)에서 최소 10칸(링 10~16칸) 떨어진 주위 그리드 레인에 스냅해 생성. 동시 적 수는 `GameManager`가 제한하고, 기본 스폰 간격은 2.5초로 둔다.
+- 적 스폰: 성배(마차)에서 최소 10칸(링 10~16칸) 떨어진 주위 그리드 레인에 스냅해 생성. **강(물) 행은 리젝트**(2026-07-03 — 물에서 출발한 지상 적은 `ground_step`의 도하 금지 가드를 우회해 물을 걸어 건너던 버그 방지, 폴백도 비-물 행으로 스캔). 동시 적 수는 `GameManager`가 제한하고, 기본 스폰 간격은 2.5초로 둔다.
 - 입력: Godot `InputMap`에 `move_left/right/up/down`(WASD + 방향키) 정의 → **누름 이벤트로 1타일 hop 트리거**(이동 중에는 입력 버퍼/무시 처리). 모바일은 HUD의 **스와이프/드래그**(짧은 드래그=탭=전진, 긴 드래그=해당 방향)가 같은 4방향 hop을 발생. 화면형 가상 d-pad는 목업 HUD(영웅 카드)와 겹쳐 제거.
 
 ## 6. 카메라 / 아트 (메시 + 프리미티브 + 빌보드)
