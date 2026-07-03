@@ -283,24 +283,35 @@ function doRedo(){if(!redoStack.length)return;
 const PINNED={0:{spawn_interval:3.0,max_enemies:4,broken_bridges:[17,18]}};
 const PIN_MSG='레벨 1은 levels-stage1-compat 테스트가 고정합니다 (spawn 3.0 / max 4 / broken [17,18])';
 
-/* ── 검증(오류=내보내기 차단): 게임 StageState._load_levels의 계약 + 에디터 범위 + 핀 ── */
-function validate(d){
+/* ── 검증(오류=내보내기 차단): ERROR = 게임 계약 + 레벨 1 핀 ──
+   게임 계약은 StageState.validate_level의 1:1 수기 미러 — 위반 시 게임이 기본
+   3레벨로 전체 폴백한다. 에디터 슬라이더 범위(P)는 권고일 뿐이라 WARNING 채널
+   (rangeWarnings)로 분리 — 계약 안이면 내보내기를 막지 않는다.
+   = StageState.validate_level 규칙과 동일하게 유지 */
+const CONTRACT={ /* 키 존재 시: 숫자 타입 + 게임 범위. 키 누락 = 게임 디폴트라 유효 */
+  spawn_interval:{ok:v=>v>0,msg:'spawn_interval은 0보다 큰 숫자여야 합니다'},
+  max_enemies:{ok:v=>Math.trunc(v)>=1,msg:'max_enemies는 1 이상의 숫자여야 합니다'},
+  strong_chance:{ok:v=>v>=0&&v<=1,msg:'strong_chance는 0~1 범위 숫자여야 합니다'},
+  enemy_speed_mul:{ok:v=>v>0,msg:'enemy_speed_mul은 0보다 큰 숫자여야 합니다'},
+};
+function contractErrors(lv,at){
   const errs=[];
+  if(!lv||typeof lv!=='object'||Array.isArray(lv)){errs.push(`${at}: 객체가 아닙니다.`);return errs;}
+  if(typeof lv.name!=='string'||!lv.name.trim())errs.push(`${at}: 이름이 비었습니다.`);
+  for(const k of Object.keys(CONTRACT))
+    if(lv[k]!==undefined&&(typeof lv[k]!=='number'||!CONTRACT[k].ok(lv[k])))
+      errs.push(`${at}: ${CONTRACT[k].msg}.`);
+  const bb=lv.broken_bridges??[];
+  if(!Array.isArray(bb))errs.push(`${at}: broken_bridges가 배열이 아닙니다.`);
+  else bb.forEach(b=>{if(typeof b!=='number'||!RIVER_ROWS.includes(Math.trunc(b)))
+    errs.push(`${at}: broken_bridges ${b}는 강 행(${RIVER_ROWS.join(',')})이 아닙니다.`);});
+  return errs;
+}
+function validate(d){
   if(!d||typeof d!=='object'||!Array.isArray(d.levels)||d.levels.length===0)
     return ['levels 배열이 비어 있습니다.'];
-  d.levels.forEach((lv,i)=>{
-    const at=`레벨 ${i+1}`;
-    if(!lv||typeof lv!=='object'){errs.push(`${at}: 객체가 아닙니다.`);return;}
-    if(!String(lv.name||'').trim())errs.push(`${at}: 이름이 비었습니다.`);
-    for(const k of Object.keys(P)){
-      const v=Number(lv[k]);
-      if(!isFinite(v))errs.push(`${at}: ${k} 숫자가 아닙니다.`);
-      else if(v<P[k].min||v>P[k].max)errs.push(`${at}: ${k}=${v} 허용범위 ${P[k].min}~${P[k].max} 밖.`);
-    }
-    const bb=lv.broken_bridges??[];
-    if(!Array.isArray(bb))errs.push(`${at}: broken_bridges가 배열이 아닙니다.`);
-    else bb.forEach(b=>{if(!RIVER_ROWS.includes(Number(b)))errs.push(`${at}: broken_bridges ${b}는 강 행(${RIVER_ROWS.join(',')})이 아닙니다.`);});
-  });
+  const errs=[];
+  d.levels.forEach((lv,i)=>errs.push(...contractErrors(lv,`레벨 ${i+1}`)));
   for(const i of Object.keys(PINNED)){
     const lv=d.levels[i],pin=PINNED[i];
     if(!lv||typeof lv!=='object')continue;
@@ -310,11 +321,30 @@ function validate(d){
   }
   return errs;
 }
-function normalize(d){ /* 로드 시 숫자·다리 정규화(게임과 동일 처리) */
+/* 에디터 권고 범위(P) 밖이지만 게임 계약은 충족하는 값 → 경고만(내보내기 허용) */
+function rangeWarnings(d){
+  const w=[];
+  if(!d||!Array.isArray(d.levels))return w;
+  d.levels.forEach((lv,i)=>{
+    if(!lv||typeof lv!=='object')return;
+    for(const k of Object.keys(P)){
+      const v=lv[k];
+      if(typeof v!=='number'||!CONTRACT[k].ok(v))continue; /* 계약 위반은 ERROR 채널 몫 */
+      if(v<P[k].min||v>P[k].max)
+        w.push(`레벨 ${i+1}: ${k}=${v} 에디터 권장범위(${P[k].min}~${P[k].max}) 밖 — 게임은 허용, 슬라이더 편집 시 범위로 클램프됨`);
+    }
+  });
+  return w;
+}
+const GAME_DEFAULTS={spawn_interval:2.5,max_enemies:6,strong_chance:0.15,enemy_speed_mul:1.0}; /* = GameConfig.DEFAULT_* (누락 키에 게임이 채우는 값) */
+function normalize(d){ /* 로드 시 정규화 — 게임 StageState.normalized_level과 동일 처리.
+     에디터 범위(P)로 클램프하지 않는다(계약=validate ERROR, 에디터 권고=rangeWarnings).
+     레벨 객체는 제자리 수정이라 미지 키(신규 필드)는 그대로 보존된다. */
   d.levels.forEach(lv=>{
-    for(const k of Object.keys(P))lv[k]=round(clamp(Number(lv[k]??P[k].min),P[k].min,P[k].max),P[k].dec);
-    lv.max_enemies=Math.round(lv.max_enemies);
-    lv.broken_bridges=[...new Set((lv.broken_bridges??[]).map(Number))].filter(b=>RIVER_ROWS.includes(b)).sort((a,b)=>a-b);
+    for(const k of Object.keys(P))if(typeof lv[k]!=='number')lv[k]=GAME_DEFAULTS[k];
+    lv.max_enemies=Math.trunc(lv.max_enemies);
+    lv.broken_bridges=[...new Set((lv.broken_bridges??[]).map(b=>Math.trunc(Number(b))))]
+      .filter(b=>RIVER_ROWS.includes(b)).sort((a,b)=>a-b);
     lv.name=String(lv.name??'').trim()||'이름 없는 레벨';
   });
   return d;
@@ -422,7 +452,7 @@ function renderChart(){
 
 function renderIO(){
   $('jsontext').value=JSON.stringify(data,null,2);
-  const errs=validate(data),warns=lintWarnings(data);
+  const errs=validate(data),warns=rangeWarnings(data).concat(lintWarnings(data));
   const out=[];
   errs.slice(0,8).forEach(m=>out.push('✕ '+esc(m)));
   if(errs.length>8)out.push(`… 외 ${errs.length-8}건`);
@@ -527,7 +557,8 @@ $('generate').onclick=()=>{
       lv.broken_bridges=[...ladder[k]];}
     out.push(lv);
   }
-  data={version:1,levels:out};sel=0;renderAll();
+  /* 루트 미지 키(장래의 version 외 필드) 보존 — 스키마 전방 호환. levels만 교체 */
+  data=Object.assign({version:1},data,{levels:out});sel=0;renderAll();
   toast(`레벨 ${count}개 생성 완료`);
 };
 /* 제너레이터 슬라이더 ↔ 숫자 동기화 */

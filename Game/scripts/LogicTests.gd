@@ -114,22 +114,26 @@ func _ready() -> void:
 	# 범위·broken_bridges는 int로 정규화된 강 행), 레벨1은 기존 동작(두 번째 강 밴드 다리
 	# 파괴, spawn 3.0/max 4)을 보존한다 — 에디터(levels.html)가 내보낸 파일의 계약 게이트.
 	_check("levels-json-loads", StageState.count() >= 10)
+	# 스키마 검증은 단일 검증자 StageState.validate_level로 — 로드된 전 레벨이 통과해야 한다.
 	var lv_ok := true
 	for lv in StageState.stages():
-		if String(lv.get("name", "")).is_empty():
+		if StageState.validate_level(lv) != "":
 			lv_ok = false
-		if float(lv.get("spawn_interval", 0.0)) <= 0.0 or int(lv.get("max_enemies", 0)) < 1:
-			lv_ok = false
-		var sc := float(lv.get("strong_chance", -1.0))
-		if sc < 0.0 or sc > 1.0 or float(lv.get("enemy_speed_mul", 0.0)) <= 0.0:
-			lv_ok = false
-		for b in lv.get("broken_bridges", []):
-			if not (b is int) or not LaneConfig.is_water(int(b)):
-				lv_ok = false
 	_check("levels-schema", lv_ok)
 	_check("levels-stage1-compat", Array(StageState.stages()[0].get("broken_bridges", [])) == [17, 18]
 		and is_equal_approx(float(StageState.stages()[0]["spawn_interval"]), 3.0)
 		and int(StageState.stages()[0]["max_enemies"]) == 4)
+	# 검증자 부정 케이스: 계약 위반(빈 이름/스폰 간격 0/잔디 행(5) 다리)은 비어 있지 않은 사유를 돌려준다.
+	_check("levels-validator-rejects",
+		StageState.validate_level({"name": ""}) != ""
+		and StageState.validate_level({"name": "x", "spawn_interval": 0.0}) != ""
+		and StageState.validate_level({"name": "x", "broken_bridges": [5]}) != "")
+	# 미지 필드 통과: 정규화가 알려진 6키 외 키를 보존한다(스키마 전방 호환 — 신규 필드 왕복 소실 방지).
+	var lv_extra := StageState.normalized_level({"name": "미지필드", "spawn_interval": 2.0, "boss_id": "wolf_b"})
+	_check("levels-unknown-key-passthrough",
+		lv_extra.get("boss_id") == "wolf_b"
+		and typeof(lv_extra["max_enemies"]) == TYPE_INT
+		and is_equal_approx(float(lv_extra["spawn_interval"]), 2.0))
 
 	# 절차 복셀 고블린 glb가 존재하고 CharacterMesh.build가 pivot을 돌려주는지
 	var gob := CharacterMesh.build("res://scripts/glbs/goblin.glb", 1.15)
