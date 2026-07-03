@@ -242,6 +242,121 @@ func _ready() -> void:
 	ec_esc2.free()
 	ec_grail.free()
 
+	# Core combat/drown loop: CombatResolver.resolve, Grail i-frames/drain, WaterResolver.update.
+	# Follows the escort tests above (fake actors + counting callbacks). Actors go in the tree only
+	# when a path needs it (Player.knockback uses create_tween; resolve reads killed enemy's
+	# global_position). Grail stays out of the tree (avoid _ready mesh build) with hp set by hand.
+	var cb_kills := {"n": 0}
+	var cb_grail_dmg := {"n": 0}
+	var cb_on_kill := func(_p: Vector3) -> void: cb_kills["n"] += 1
+	var cb_on_grail := func() -> void: cb_grail_dmg["n"] += 1
+	# Player must be in the tree — knockback()'s create_tween() returns null otherwise.
+	var cb_player := Player.new()
+	add_child(cb_player)
+	var cb_grail := Grail.new()  # not in tree; hp defaults to 0.0 so set it per-test.
+
+	# 1) Weak mob (hp 1) inside HIT_DISTANCE (0.6) of the player: dies, leaves the array, one kill,
+	#    player knocked back one tile away from the enemy (+x enemy -> player pushed to -x).
+	cb_player.position = Vector3(5.0, 0.0, 5.0)
+	cb_player.cx = 5
+	cb_player.cz = 5
+	var cb_weak := Enemy.new()
+	cb_weak.init(cb_grail, Vector2i(5, 5), 1)
+	add_child(cb_weak)  # in tree so resolve's e.global_position is valid.
+	cb_weak.hp = 1
+	cb_weak.stun = 0.0
+	cb_weak.position = Vector3(5.3, 0.0, 5.0)  # set after _ready (which overwrites position).
+	var cb_arr: Array = [cb_weak]
+	cb_kills["n"] = 0
+	CombatResolver.resolve(cb_arr, cb_player, cb_grail, cb_on_kill, cb_on_grail)
+	_check("combat-kills-weak-mob",
+		cb_arr.size() == 0 and cb_kills["n"] == 1 and cb_player.cx == 4)
+
+	# 2) Strong mob (hp 2) survives one pass at hp 1, stunned + knocked back, no kill fired.
+	#    This takes the knockback branch (reads e.position, not global_position) -> no tree needed.
+	cb_player.position = Vector3(5.0, 0.0, 5.0)
+	cb_player.cx = 5
+	cb_player.cz = 5
+	var cb_strong := Enemy.new()
+	cb_strong.init(cb_grail, Vector2i(5, 5), 2)
+	cb_strong.hp = 2
+	cb_strong.stun = 0.0
+	cb_strong.position = Vector3(5.3, 0.0, 5.0)
+	var cb_arr2: Array = [cb_strong]
+	cb_kills["n"] = 0
+	CombatResolver.resolve(cb_arr2, cb_player, cb_grail, cb_on_kill, cb_on_grail)
+	_check("combat-strong-survives",
+		cb_arr2.size() == 1 and cb_strong.hp == 1 and cb_strong.stun > 0.0 and cb_kills["n"] == 0)
+	cb_strong.free()
+
+	# 3) Enemy adjacent to the grail (player far away): grail_damaged fires, grail hp drops one,
+	#    enemy is consumed and enemy_killed fires (current intended behavior).
+	cb_player.position = Vector3(10.0, 0.0, 10.0)
+	cb_player.cx = GridUtil.clamp_col(10)
+	cb_player.cz = GridUtil.clamp_row(10)
+	cb_grail.hp = cb_grail.max_hp
+	cb_grail._invincible = 0.0
+	var cb_ge := Enemy.new()
+	cb_ge.init(cb_grail, Vector2i(0, 0), 1)
+	add_child(cb_ge)  # in tree for resolve's e.global_position on the kill.
+	cb_ge.hp = 1
+	cb_ge.stun = 0.0
+	cb_ge.position = Vector3(0.3, 0.0, 0.0)  # grail.position is origin; 0.3 < HIT_DISTANCE.
+	var cb_arr3: Array = [cb_ge]
+	cb_kills["n"] = 0
+	cb_grail_dmg["n"] = 0
+	CombatResolver.resolve(cb_arr3, cb_player, cb_grail, cb_on_kill, cb_on_grail)
+	_check("combat-grail-hit",
+		cb_grail_dmg["n"] == 1 and is_equal_approx(cb_grail.hp, float(cb_grail.max_hp) - 1.0)
+		and cb_arr3.size() == 0 and cb_kills["n"] == 1)
+	cb_player.free()
+	cb_grail.free()
+
+	# 4) Grail.take_damage i-frames: back-to-back calls, the second is inside the 1s invuln window
+	#    so it returns false and hp only drops once.
+	var gi := Grail.new()
+	gi.hp = gi.max_hp
+	var gi_first := gi.take_damage()
+	var gi_second := gi.take_damage()
+	_check("grail-iframe",
+		gi_first and not gi_second and is_equal_approx(gi.hp, float(gi.max_hp) - 1.0))
+	gi.free()
+
+	# 5) Grail.drain cumulative >= max_hp: died emits exactly once, hp clamps at 0, post-death
+	#    drain returns false (no re-emit).
+	var gd := Grail.new()
+	gd.hp = gd.max_hp
+	var gd_died := {"n": 0}
+	gd.died.connect(func() -> void: gd_died["n"] += 1)
+	gd.drain(2.0)
+	gd.drain(2.0)
+	gd.drain(2.0)  # 5 -> 0, died fires here.
+	var gd_after := gd.drain(1.0)  # hp already 0 -> false.
+	_check("grail-drain-dies",
+		gd_died["n"] == 1 and is_equal_approx(gd.hp, 0.0) and not gd_after)
+	gd.free()
+
+	# 6) WaterResolver.update live path. Player only uses ride()/is_hopping() here -> no tree needed.
+	#    On a drown cell with a log covering the player's x: rides (drifts), no drown callback.
+	var wp := Player.new()
+	wp.cx = 2
+	wp.cz = 6  # is_drown_cell(2, 6) is a non-bridge river cell.
+	wp.position = Vector3(2.0, 0.0, 6.0)
+	var wp_drowns := {"n": 0}
+	var wp_on_drown := func(_cz: int, _d: float) -> void: wp_drowns["n"] += 1
+	var wlog := Log.new()
+	wlog.init(6, 1, 1.2, 2.6, 2.0)  # cz 6, centered on x=2 so covers_x(2.0).
+	WaterResolver.update(wp, [wlog], 0.1, wp_on_drown)
+	_check("water-ride-no-drown", wp_drowns["n"] == 0 and wp.position.x > 2.0)
+	# Off any log on the same water row: drown callback fires.
+	wp.position = Vector3(2.0, 0.0, 6.0)
+	wp.cx = 2
+	wp_drowns["n"] = 0
+	WaterResolver.update(wp, [], 0.1, wp_on_drown)
+	_check("water-off-log-drowns", wp_drowns["n"] == 1)
+	wlog.free()
+	wp.free()
+
 	# Spine GDExtension(4.2, Game/bin/): 확장 로드 + ONIGIRL00 반입 스켈레톤 데이터 검증.
 	# 클래스 참조는 전부 문자열(ClassDB) — 확장이 빠져도 이 스크립트 파싱은 성공하고 테스트만 FAIL.
 	# headless에선 load("*.spatlas")가 텍스처를 안 채우므로 명시 API(load_from_atlas_file)를 쓴다.
