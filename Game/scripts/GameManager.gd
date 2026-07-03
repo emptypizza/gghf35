@@ -47,7 +47,10 @@ func _ready() -> void:
 
 	_hud = Hud.new()
 	add_child(_hud)
-	_hud.hop_requested.connect(func(dir: Vector2i) -> void: _player.try_hop(dir.x, dir.y))
+	_hud.hop_requested.connect(func(dir: Vector2i) -> void:
+		if _state != State.PLAYING:
+			return  # ignore taps once the game is over (keyboard hops stop via _freeze_actors)
+		_player.try_hop(dir.x, dir.y))
 	_hud.retry_pressed.connect(_restart)
 	_hud.menu_pressed.connect(func() -> void: get_tree().change_scene_to_file("res://StageSelect.tscn"))
 	_hud.hero_selected.connect(_on_hero_selected)
@@ -88,6 +91,8 @@ const ESCORT_HP := 3
 
 # 영웅 카드 탭 → 그 영웅의 호위 NPC 소환/해제 토글. 이미 있으면 거두고, 없으면 불러낸다.
 func _toggle_escort(index: int) -> void:
+	if _state != State.PLAYING:
+		return  # no summon/dismiss (or its SFX/FX) on a finished game
 	if _escorts.has(index) and is_instance_valid(_escorts[index]):
 		_dismiss_escort(index)
 	else:
@@ -321,6 +326,8 @@ func _process(delta: float) -> void:
 	CameraRig.update(_camera, _grail, _player, delta)
 	_drowning_frame = false
 	WaterResolver.update(_player, _logs, delta, _drown_player)
+	if _state != State.PLAYING:
+		return  # a mid-frame drown loss froze actors; skip the spawn/combat tick this frame
 	if not _drowning_frame:
 		_drown_timer = 0.0          # 물 밖으로 나오면 잠김 타이머·첨벙 주기 리셋
 		_splash_fx_timer = 0.0
@@ -334,6 +341,8 @@ func _process(delta: float) -> void:
 	if spawned != null:
 		_enemies.append(spawned)
 	CombatResolver.resolve(_enemies, _player, _grail, _on_enemy_killed, _on_grail_damaged)
+	if _state != State.PLAYING:
+		return  # the grail may have died to a hit this frame; don't resolve escorts on a finished game
 	CombatResolver.resolve_escorts(_enemies, _escorts, _on_enemy_killed, _on_escort_hit)
 
 # FX 메시/머티리얼을 1회 만들어 캐시(전투 중 할당·셰이더 컴파일 스파이크 제거).

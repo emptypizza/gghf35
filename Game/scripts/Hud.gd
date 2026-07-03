@@ -1,10 +1,11 @@
 class_name Hud
 extends CanvasLayer
 
-# 상단 점수 HUD + 하단 영웅 소환 카드 3장(TCG식).
+# 상단 점수 HUD + 하단 영웅 소환 카드 3장(TCG식) + 승/패 결과 오버레이.
 # 카드를 탭하면 그 영웅의 glb 호위가 성배 마차 옆에 소환된다(hero_summon_toggled → GameManager._toggle_escort).
 # 다시 탭하면 거둔다. 소환 중인 카드는 위로 솟아오르며 영웅색 테두리로 강조된다.
-# 편집 패널, 드래그 힌트, 결과 패널, 전체 프레임 장식은 여전히 생성하지 않는다.
+# 승/패 시 중앙 결과 오버레이(다시 하기/스테이지 선택 버튼 → retry_pressed/menu_pressed)를 띄운다.
+# 편집 패널, 드래그 힌트, 전체 프레임 장식은 여전히 생성하지 않는다.
 
 signal hop_requested(dir: Vector2i)
 signal retry_pressed
@@ -22,6 +23,13 @@ var _paused := false
 var _summoned: Dictionary = {}
 var _last_result_summary := ""
 
+# 승/패 결과 오버레이(코드-빌드, 시작 시 숨김). 딤 배경 + 중앙 패널(타이틀·요약·버튼 2개).
+var _result_overlay: Control
+var _result_title_label: Label
+var _result_summary_label: Label
+var _result_retry_btn: Button
+var _result_menu_btn: Button
+
 # 하단 영웅 소환 카드 레이아웃(디자인 해상도 1080x1920 기준).
 const CARD_W := 300.0
 const CARD_H := 224.0
@@ -36,6 +44,7 @@ func _ready() -> void:
 	_gesture.direction_resolved.connect(_on_gesture_direction)
 	_build_top_bar()
 	_build_bottom_cards()
+	_build_result_overlay()
 
 func _panel_style(bg: Color, radius: int, border_col: Color = Color(0, 0, 0, 0), border_w: int = 0) -> StyleBoxFlat:
 	return HudTheme.panel_style(bg, radius, border_col, border_w)
@@ -333,17 +342,105 @@ func set_score(score: int, best: int) -> void:
 func set_coins(n: int) -> void:
 	_coin_label.text = str(n)
 
-func show_result(_title: String, _color: Color, score: int = -1, coins: int = 0, best: int = 0) -> void:
+# 중앙 결과 오버레이를 코드-빌드한다: 딤 배경(풀스크린) + 중앙 패널(타이틀·요약·버튼 2개).
+# 트리 최상단(마지막 자식)이라 상단바·카드 위에 뜬다. 배경은 mouse_filter STOP이라 게임오버 화면
+# 탭이 보드 제스처(_unhandled_input)로 새지 않는다. process_mode ALWAYS로 일시정지 중에도 눌린다.
+func _build_result_overlay() -> void:
+	var overlay := Control.new()
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP  # swallow taps so they don't fall through to the board gesture layer
+	overlay.process_mode = Node.PROCESS_MODE_ALWAYS   # stays clickable even if the tree is paused
+	overlay.visible = false
+	add_child(overlay)
+	_result_overlay = overlay
+
+	var backdrop := ColorRect.new()
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.color = Color(0.04, 0.05, 0.08, 0.72)  # dim scrim also covers any lingering actors
+	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	overlay.add_child(backdrop)
+
+	var panel_w := 760.0
+	var panel_h := 560.0
+	var panel := Panel.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -panel_w * 0.5
+	panel.offset_top = -panel_h * 0.5
+	panel.offset_right = panel_w * 0.5
+	panel.offset_bottom = panel_h * 0.5
+	panel.add_theme_stylebox_override("panel", _panel_style(Color(0.12, 0.14, 0.20, 0.98), 28, Color(1, 1, 1, 0.12), 3))
+	overlay.add_child(panel)
+
+	_result_title_label = _label("", 72, Color(0.98, 0.99, 0.95))
+	_result_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_title_label.position = Vector2(0, 52)
+	_result_title_label.size = Vector2(panel_w, 108)
+	panel.add_child(_result_title_label)
+
+	_result_summary_label = _label("", 40, Color(0.86, 0.90, 0.96))
+	_result_summary_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_summary_label.position = Vector2(0, 196)
+	_result_summary_label.size = Vector2(panel_w, 60)
+	panel.add_child(_result_summary_label)
+
+	var btn_w := 560.0
+	var btn_x := (panel_w - btn_w) * 0.5
+	_result_retry_btn = _result_button("다시 하기", Color(0.28, 0.62, 0.34))
+	_result_retry_btn.position = Vector2(btn_x, 312)
+	_result_retry_btn.size = Vector2(btn_w, 100)
+	_result_retry_btn.pressed.connect(func() -> void:
+		AudioManager.sfx("button")
+		retry_pressed.emit())
+	panel.add_child(_result_retry_btn)
+
+	_result_menu_btn = _result_button("스테이지 선택", Color(0.30, 0.36, 0.52))
+	_result_menu_btn.position = Vector2(btn_x, 428)
+	_result_menu_btn.size = Vector2(btn_w, 100)
+	_result_menu_btn.pressed.connect(func() -> void:
+		AudioManager.sfx("button")
+		menu_pressed.emit())
+	panel.add_child(_result_menu_btn)
+
+# 결과 오버레이용 실체 버튼(영웅색 배경 + 눌림 상태). 카드 위 투명 버튼과 달리 CTA라 배경을 준다.
+func _result_button(text: String, bg: Color) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 44)
+	b.add_theme_color_override("font_color", Color(0.98, 0.99, 0.95))
+	b.add_theme_stylebox_override("normal", _panel_style(bg, 18))
+	b.add_theme_stylebox_override("hover", _panel_style(bg.lightened(0.10), 18))
+	b.add_theme_stylebox_override("pressed", _panel_style(bg.darkened(0.12), 18))
+	b.add_theme_stylebox_override("focus", _panel_style(bg, 18))
+	return b
+
+func show_result(title: String, color: Color, score: int = -1, coins: int = 0, best: int = 0) -> void:
 	if score >= 0:
 		_last_result_summary = "거리 %d  ·  코인 %d  ·  최고 %d" % [score, coins, best]
 	else:
 		_last_result_summary = ""
+	if is_instance_valid(_result_title_label):
+		_result_title_label.text = title
+		_result_title_label.add_theme_color_override("font_color", color)
+	if is_instance_valid(_result_summary_label):
+		_result_summary_label.text = _last_result_summary
+	if is_instance_valid(_result_overlay):
+		_result_overlay.visible = true
 
 func hide_result() -> void:
 	_last_result_summary = ""
+	if is_instance_valid(_result_overlay):
+		_result_overlay.visible = false
 
 func result_visible() -> bool:
-	return false
+	return is_instance_valid(_result_overlay) and _result_overlay.visible
 
 func result_summary_text() -> String:
 	return _last_result_summary
+
+# 결과 버튼 접근자(headless 셀프테스트가 pressed 시그널을 직접 쏘아 시그널 배선을 검증).
+func result_retry_button() -> Button:
+	return _result_retry_btn
+
+func result_menu_button() -> Button:
+	return _result_menu_btn

@@ -164,8 +164,23 @@ func _ready() -> void:
 	_check("hud-cards", hud.hero_card_count() == HeroRoster.count() and not hud.has_generated_frame())
 	hud.set_summoned({0: true, 2: true})
 	_check("hud-summon-state-api", hud.summoned_count() == 2)
-	hud.show_result("TEST", Color.WHITE, 7, 3, 9)
-	_check("hud-result-suppressed", not hud.result_visible() and hud.result_summary_text().contains("거리 7"))
+	# 결과 오버레이: show_result → 실가시성 true + 요약 채움. 버튼 pressed → retry/menu 시그널 emit. hide → false.
+	var res_fired := {"retry": false, "menu": false}
+	hud.retry_pressed.connect(func() -> void: res_fired["retry"] = true)
+	hud.menu_pressed.connect(func() -> void: res_fired["menu"] = true)
+	hud.show_result("승리", Color(0.3, 0.8, 0.3), 7, 3, 9)
+	_check("hud-result-shown", hud.result_visible() and hud.result_summary_text().contains("거리 7"))
+	# 버튼 pressed 핸들러가 AudioManager.sfx("button")를 부른다. 종료 직전 재생을 걸면 헤드리스 오디오
+	# 풀이 exit에서 스트림을 물고 놓지 않아 경고가 뜬다 — 시그널 배선만 검증하면 되므로 잠깐 뮤트한다
+	# (_muted 직접 설정 → set_muted의 _persist를 피해 세이브 오염 없음).
+	var prev_mute := AudioManager.is_muted()
+	AudioManager._muted = true
+	hud.result_retry_button().emit_signal("pressed")
+	hud.result_menu_button().emit_signal("pressed")
+	AudioManager._muted = prev_mute
+	_check("hud-result-buttons-emit", res_fired["retry"] and res_fired["menu"])
+	hud.hide_result()
+	_check("hud-result-hidden", not hud.result_visible())
 	hud.free()
 
 	# Refactor helpers: central config, gesture resolver, enemy spawn fallback, water helper.
