@@ -83,16 +83,10 @@ func _build_top_bar() -> void:
 	left.size = Vector2(440, 150)
 	add_child(left)
 
-	var lv := _label("Lv\n80", 30, Color(1.0, 0.93, 0.58))
-	lv.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lv.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lv.position = Vector2(14, 30)
-	lv.custom_minimum_size = Vector2(96, 96)
-	lv.size = Vector2(96, 96)
-	left.add_child(lv)
-
+	# (제거됨) 어떤 데이터에도 매핑되지 않던 가짜 "Lv 80" 배지 — 상시 노출되는 허수라 삭제.
+	# 이 배지 자리를 차지하려고 우측으로 밀려 있던 본부명·HP 바를 왼쪽 인셋(x=14)으로 되돌려 빈틈을 닫는다.
 	var title := _label(GameConfig.TEXT_HQ, 34, Color(0.96, 0.98, 0.92))
-	title.position = Vector2(128, 22)
+	title.position = Vector2(14, 22)
 	left.add_child(title)
 
 	_hp_bar = ProgressBar.new()
@@ -100,7 +94,7 @@ func _build_top_bar() -> void:
 	_hp_bar.max_value = 5
 	_hp_bar.value = 5
 	_hp_bar.show_percentage = false
-	_hp_bar.position = Vector2(128, 80)
+	_hp_bar.position = Vector2(14, 80)
 	_hp_bar.custom_minimum_size = Vector2(290, 40)
 	_hp_bar.size = Vector2(290, 40)
 	_hp_bar.add_theme_stylebox_override("background", _panel_style(Color(0.0, 0.0, 0.0, 0.45), 12))

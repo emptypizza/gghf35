@@ -195,6 +195,23 @@ func _ready() -> void:
 	_check("gesture-resolver", tap["dir"] == Vector2i(0, 1) and swipe_right["dir"] == Vector2i(-1, 0))
 	var fallback := EnemySpawner.fallback_spawn_cell(Vector2i(GridUtil.COLS / 2, 0))
 	_check("enemy-spawner-fallback", absi(fallback.x - GridUtil.COLS / 2) + absi(fallback.y - 0) >= GameConfig.ENEMY_MIN_SPAWN_DISTANCE)
+	# 스폰 셀 물 레인 리젝트(#9b): 지상 적이 강에 스폰되면 도하 금지 가드(LaneConfig.ground_step)가
+	# 무력화돼 물을 걸어서 통과한다. choose_spawn_cell/fallback_spawn_cell 모두 강(물) 행을 절대
+	# 반환하지 않아야 한다. 성배를 강 밴드(6,7 / 17,18) 근처에 두어 스폰 링이 강 행을 덮게 만든 뒤 대량 표집.
+	var spawn_water_ok := true
+	for gcell in [Vector2i(LaneConfig.bridge_center(), 8), Vector2i(LaneConfig.bridge_center(), 16)]:
+		for _si in range(200):
+			var scell: Vector2i = EnemySpawner.choose_spawn_cell(gcell)
+			if LaneConfig.is_water(scell.y):
+				spawn_water_ok = false
+	_check("spawn-cell-never-water", spawn_water_ok)
+	# 폴백도 물 행을 피한다(결정론). 성배 행을 전 구간 훑어 어떤 폴백도 강에 떨어지지 않음을 단언.
+	var fallback_water_ok := true
+	for gz in range(GridUtil.ROWS):
+		var fcell: Vector2i = EnemySpawner.fallback_spawn_cell(Vector2i(LaneConfig.bridge_center(), gz))
+		if LaneConfig.is_water(fcell.y):
+			fallback_water_ok = false
+	_check("fallback-cell-never-water", fallback_water_ok)
 	# water-knockback: 익사 직전 '마지막 안전 셀'(GameManager._player_last_safe) 추적은 직전 비-익사
 	# 셀을 남겨야 한다(다리 포함). GameManager._process의 기록 규칙(not is_drown_cell일 때만 갱신)을 재현.
 	var kbc := LaneConfig.bridge_center()

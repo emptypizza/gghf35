@@ -24,7 +24,7 @@ static func resolve(enemies: Array, player: Player, grail: Grail, enemy_killed: 
 			player.knockback(-sep)
 			continue
 
-		if e.position.distance_to(grail.position) < HIT_DISTANCE:
+		if e.stun <= 0.0 and e.position.distance_to(grail.position) < HIT_DISTANCE:
 			if grail.take_damage():
 				var pos := e.global_position
 				e.queue_free()
