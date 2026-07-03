@@ -357,6 +357,46 @@ func _ready() -> void:
 	wlog.free()
 	wp.free()
 
+	# SaveManager 값별 타입 검증 병합(순수 함수, 파일 I/O 없음) — 오염된 저장값이
+	# 크래시로 이어지지 않고 디폴트로 폐기되는지, 유효 저장값은 그대로 반영되는지.
+	var sm_def := {
+		"version": 1,
+		"best_score": 0,
+		"total_coins": 0,
+		"active_hero": 0,
+		"hero_levels": {"ravi": 1, "sohee": 1, "aron": 1},
+		"unlocked_stage": 0,
+		"audio": {"muted": false, "bgm_db": -6.0, "sfx_db": -2.0},
+	}
+	# (a) 탑레벨 타입 오염: dict 자리에 스칼라 → 디폴트 dict로 폐기, 유효 스칼라는 반영.
+	var sm_a := SaveManager.merged_with_defaults(sm_def, {"hero_levels": 5, "best_score": 42})
+	_check("save-merge-toplevel-type-guard",
+		sm_a["hero_levels"] is Dictionary
+		and int(sm_a["hero_levels"]["ravi"]) == 1
+		and int(sm_a["best_score"]) == 42)
+	# (b) 중첩 타입 오염: audio.muted가 문자열 → 그 키만 디폴트, 형제 유효값은 반영.
+	var sm_b := SaveManager.merged_with_defaults(sm_def, {"audio": {"muted": "yes", "bgm_db": -12.0}})
+	_check("save-merge-nested-type-guard",
+		sm_b["audio"]["muted"] == false
+		and is_equal_approx(float(sm_b["audio"]["bgm_db"]), -12.0)
+		and is_equal_approx(float(sm_b["audio"]["sfx_db"]), -2.0))
+	# (c) 중첩 dict 자리에 스칼라(audio:"x") → dict 통째로 디폴트 유지.
+	var sm_c := SaveManager.merged_with_defaults(sm_def, {"audio": "x"})
+	_check("save-merge-nested-nondict-guard",
+		sm_c["audio"] is Dictionary and sm_c["audio"]["muted"] == false)
+	# (d) 유효 부분 저장: 있는 키는 반영, 없는 키는 디폴트로 보강.
+	var sm_d := SaveManager.merged_with_defaults(sm_def, {"total_coins": 7, "unlocked_stage": 3})
+	_check("save-merge-valid-partial",
+		int(sm_d["total_coins"]) == 7
+		and int(sm_d["unlocked_stage"]) == 3
+		and int(sm_d["best_score"]) == 0
+		and int(sm_d["hero_levels"]["sohee"]) == 1)
+	# (e) JSON 숫자는 float로 도착 — int 디폴트 키는 진짜 int로 정규화(탑레벨·중첩 모두).
+	var sm_e := SaveManager.merged_with_defaults(sm_def, {"best_score": 99.0, "hero_levels": {"ravi": 4.0}})
+	_check("save-merge-float-to-int-normalize",
+		typeof(sm_e["best_score"]) == TYPE_INT and sm_e["best_score"] == 99
+		and typeof(sm_e["hero_levels"]["ravi"]) == TYPE_INT and sm_e["hero_levels"]["ravi"] == 4)
+
 	# Spine GDExtension(4.2, Game/bin/): 확장 로드 + ONIGIRL00 반입 스켈레톤 데이터 검증.
 	# 클래스 참조는 전부 문자열(ClassDB) — 확장이 빠져도 이 스크립트 파싱은 성공하고 테스트만 FAIL.
 	# headless에선 load("*.spatlas")가 텍스처를 안 채우므로 명시 API(load_from_atlas_file)를 쓴다.
