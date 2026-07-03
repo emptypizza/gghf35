@@ -14,6 +14,16 @@ REPO="emptypizzaa/gghf3"
 TAG="apk-builds"
 APK="${1:?usage: upload-apk.sh <path-to-apk>}"
 
+# The hook passes whatever path appeared in the export command, which is
+# usually relative to the Godot project dir (e.g. "build/sada.apk" with
+# --path Game). Resolve against the repo root and Game/ before giving up.
+if [ ! -f "$APK" ] && [ "${APK#/}" = "$APK" ]; then
+  root="$(cd "$(dirname "$0")/.." && pwd)"
+  for cand in "$root/$APK" "$root/Game/$APK"; do
+    if [ -f "$cand" ]; then APK="$cand"; break; fi
+  done
+fi
+
 # The hook may fire while a backgrounded export is still writing (or before it
 # starts overwriting a stale file). If the APK's mtime is old, wait up to 15min
 # for a fresh write, then wait until the file size is stable for 5s.
