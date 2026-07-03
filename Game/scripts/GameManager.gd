@@ -5,6 +5,7 @@ var _state := State.PLAYING
 
 var _grail: Grail
 var _player: Player
+var _move_guide: MoveGuide  # 발밑 이동 가이드 reticle(플레이어 자식 아님) — 재시작 시 직접 해제해야 누수 안 남.
 var _enemies: Array[Enemy] = []
 # 호위 NPC: 영웅 인덱스 → 마차에 붙은 동행 pivot. 시작 시 비어 있고, HUD 영웅 카드로 소환/해제한다.
 var _escorts: Dictionary = {}
@@ -57,6 +58,19 @@ func _ready() -> void:
 	_hud.hero_summon_toggled.connect(_toggle_escort)
 
 	_spawn_actors()
+	_warm_character_meshes()
+
+# 큰 캐릭터 glb를 백그라운드 스레드 로드로 예열한다 → 첫 영웅 카드 탭(호위 소환)·첫 강한 적 스폰
+# 때의 메인 스레드 load() 히칭 제거(Android 실기기 가시적 스톨). 영웅 glb는 호위·플레이어 폴백이
+# 공유하고, Boogeyman은 강한 적·재활용 잡몹이 쓴다. warm()이 없는 경로는 알아서 건너뛰므로
+# 헤드리스/툴 체크아웃에서도 안전하다. (플레이어는 보통 빌보드라 glb를 안 쓰지만, glb 폴백을
+# 타더라도 _spawn_actors가 먼저 load하며 캐시를 채우므로 여기서 중복 로드하지 않는다.)
+func _warm_character_meshes() -> void:
+	var warm_paths: Array = []
+	for hero in HeroRoster.all():
+		warm_paths.append(hero.glb)
+	warm_paths.append(Enemy.ENEMY_STRONG_GLB)
+	CharacterMesh.warm(warm_paths)
 
 func _spawn_actors() -> void:
 	_grail = Grail.new()
@@ -70,9 +84,11 @@ func _spawn_actors() -> void:
 	_player_last_safe = Vector2i(_player.cx, _player.cz)  # 시작 셀(땅)을 직전 안전 셀로 초기화
 
 	# 발밑 이동 가이드 reticle(시각 전용, 플레이어를 따라간다).
-	var guide := MoveGuide.new()
-	add_child(guide)
-	guide.attach(_player)
+	# 멤버로 추적한다 — 플레이어 자식이 아니라 GameManager 자식이므로 _restart에서 직접 해제하지 않으면
+	# 재시도마다 freed player를 가리키는 스테일 reticle(자식 4개)이 쌓인다.
+	_move_guide = MoveGuide.new()
+	add_child(_move_guide)
+	_move_guide.attach(_player)
 
 	# 시작할 때 마차 주변 호위는 아무도 없다. 플레이어가 HUD 영웅 카드를 눌러 직접 소환한다.
 	_escorts.clear()
@@ -538,6 +554,8 @@ func _restart() -> void:
 		_grail.queue_free()
 	if is_instance_valid(_player):
 		_player.queue_free()
+	if is_instance_valid(_move_guide):
+		_move_guide.queue_free()  # 스테일 reticle 누수 방지 — _spawn_actors가 새 것으로 재생성한다.
 
 	_state = State.PLAYING
 	_enemy_spawner.reset()
