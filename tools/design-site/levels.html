@@ -65,7 +65,12 @@
   select{font:inherit;font-size:13px;background:var(--panel2);color:var(--ink);border:1px solid var(--line);
          border-radius:8px;padding:6px 8px}
   .errors{margin-top:10px;color:#ffb0a3;font-size:13px;white-space:pre-line}
+  .errors .warn{color:#f4d97b}
   .ok{color:#a8e39b}
+  .pill{display:inline-block;font-size:11px;font-weight:600;padding:2px 10px;border-radius:999px;
+        background:#1a2c1e;border:1px solid var(--line);color:var(--ink-dim);margin-left:10px;vertical-align:3px}
+  .lv .lock{flex:none;font-size:12px;cursor:help}
+  #board .rv{cursor:pointer}
 
   /* 미리보기 */
   #board{display:block;width:100%;height:auto;border-radius:10px;background:#20361f}
@@ -82,7 +87,7 @@
 </head>
 <body>
 <header>
-  <h1>레벨 에디터 <span class="sub">길건너용사들 · 메그러스스토리</span></h1>
+  <h1>레벨 에디터 <span class="sub">길건너용사들 · 메그러스스토리</span><span class="pill" id="source">데이터: 로딩 중…</span></h1>
   <p>레벨(몹 스폰 난이도 + 파괴 다리)을 편집·생성하고 <b>levels.json</b>으로 내보냅니다.
      저장 위치: <code>Game/levels/levels.json</code> (게임이 시작 시 로드 — 스키마가 깨지면 기본 3레벨로 폴백).
      레인 배치 규칙은 <a href="index.html#design">설계서</a>의 LaneConfig를 따릅니다.</p>
@@ -100,6 +105,10 @@
       <button id="up">↑</button>
       <button id="down">↓</button>
     </div>
+    <div class="rowbtns">
+      <button id="undo" disabled title="Ctrl/Cmd+Z">↩ 실행 취소</button>
+      <button id="redo" disabled title="Ctrl/Cmd+Shift+Z">↪ 다시 실행</button>
+    </div>
   </section>
 
   <!-- ── 중: 편집 + 제너레이터 + 입출력 ────────── -->
@@ -114,7 +123,7 @@
       <input type="range" id="r-strong" min="0" max="1" step="0.01"><input type="number" id="f-strong" min="0" max="1" step="0.01"></div>
     <div class="field"><label>적 속도 배수</label>
       <input type="range" id="r-speed" min="0.5" max="3" step="0.05"><input type="number" id="f-speed" min="0.5" max="3" step="0.05"></div>
-    <div class="field" style="grid-template-columns:150px 1fr"><label>파괴된 다리(강 행)</label><span class="hint" style="margin:0">체크한 강 행은 다리가 없어 지상 적이 못 건너고, 플레이어는 통나무로만 횡단</span></div>
+    <div class="field" style="grid-template-columns:150px 1fr"><label>파괴된 다리(강 행)</label><span class="hint" style="margin:0">체크한 강 행은 다리가 없어 지상 적이 못 건너고, 플레이어는 통나무로만 횡단. 미리보기 보드의 강 행을 클릭해도 토글</span></div>
     <div class="bridges" id="bridges"></div>
 
     <fieldset>
@@ -144,6 +153,7 @@
     <fieldset class="io">
       <legend>가져오기 / 내보내기</legend>
       <div class="genrow" style="margin-top:2px">
+        <button id="save" class="gold" hidden>💾 저장</button>
         <button id="download" class="gold">⬇ levels.json 다운로드</button>
         <button id="copy">클립보드 복사</button>
         <input type="file" id="file" accept=".json" hidden>
@@ -169,7 +179,7 @@
       <span><i style="background:#57c1ff"></i>포탈</span>
       <span><i style="background:#e8c76a"></i>마차 출발</span>
     </div>
-    <h2 style="margin-top:16px">난이도 곡선 <small>정규화(높을수록 어려움)</small></h2>
+    <h2 style="margin-top:16px">난이도 곡선 <small>휴리스틱 점수 · 정규화(높을수록 어려움)</small></h2>
     <svg id="chart" viewBox="0 0 320 190" preserveAspectRatio="xMidYMid meet"></svg>
     <div class="legend" id="chart-legend"></div>
   </section>
@@ -203,13 +213,38 @@ const round=(v,d)=>Math.round(v*10**d)/10**d;
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 /* 난이도 기여 0~1 (spawn은 짧을수록 어려우니 반전) */
 const norm=(k,v)=>{const p=P[k];const t=(v-p.min)/(p.max-p.min);return clamp(p.harder==='low'?1-t:t,0,1);};
-const difficulty=lv=>(norm('spawn_interval',lv.spawn_interval)+norm('max_enemies',lv.max_enemies)
-  +norm('strong_chance',lv.strong_chance)+norm('enemy_speed_mul',lv.enemy_speed_mul))/4;
+/* ── 난이도 휴리스틱 ──
+   압박(pressure)=max_enemies/spawn_interval [마리/초] — 스폰 두 축의 실제 상호작용.
+   정규화 범위는 P에서 유도: PMIN=1/5=0.2(최저 압박), PMAX=20/0.3≈66.7(최고 압박),
+   pn=clamp(log(pressure/PMIN)/log(PMAX/PMIN),0,1) — 체감은 비율 변화라 로그 스케일.
+   종합=가중합(W, 기획 조정용). 어디까지나 근사치이므로 UI에는 '휴리스틱'으로 표기. */
+const PMIN=P.max_enemies.min/P.spawn_interval.max, PMAX=P.max_enemies.max/P.spawn_interval.min;
+const W={pressure:.4,strong:.25,speed:.25,bridges:.1};
+const pressureNorm=lv=>clamp(Math.log((lv.max_enemies/lv.spawn_interval)/PMIN)/Math.log(PMAX/PMIN),0,1);
+const difficulty=lv=>W.pressure*pressureNorm(lv)
+  +W.strong*norm('strong_chance',lv.strong_chance)
+  +W.speed*norm('enemy_speed_mul',lv.enemy_speed_mul)
+  +W.bridges*(lv.broken_bridges??[]).length/RIVER_ROWS.length;
+/* 단조성 린트: 뒤 레벨이 앞 레벨보다 눈에 띄게 쉬우면 경고(내보내기는 막지 않음) */
+function lintWarnings(d){
+  const w=[];
+  if(!d||!Array.isArray(d.levels))return w;
+  for(let i=0;i+1<d.levels.length;i++)
+    if(difficulty(d.levels[i+1])<difficulty(d.levels[i])-0.02)
+      w.push(`레벨 ${i+2}이(가) 레벨 ${i+1}보다 쉬움 (난이도 역전)`);
+  return w;
+}
 
 /* ── 기본 데이터(levels.json fetch 실패 시 폴백; 게임의 초기 커밋본과 동일) ── */
 const NAME_POOL=["평원의 길","협곡 추격","마룡의 행렬","안개 낀 여울","무너진 관문",
-                 "밤의 습격","쌍강의 시련","폭풍 전야","마룡의 둥지","최후의 다리"];
-const DEFAULT_DATA={version:1,levels:[
+                 "밤의 습격","쌍강의 시련","폭풍 전야","마룡의 둥지","최후의 다리",
+                 "여명의 행군","서리바람 고개","잿빛 습지","달그림자 나루","비탈의 매복",
+                 "천둥 계곡","가시덤불 벌판","검은 물살","용암 어귀","성배의 종착지"];
+/* 마커 사이는 사이트 빌드(build.sh)가 Game/levels/levels.json으로 치환한다.
+   소스 자체도 유효한 리터럴이라 file:// 로 바로 열어도 동작. */
+const DEFAULT_DATA=
+/*__DEFAULT_DATA_START__*/
+{version:1,levels:[
   {name:"평원의 길",spawn_interval:3.0,max_enemies:4,strong_chance:0.1,enemy_speed_mul:1.0,broken_bridges:[17,18]},
   {name:"협곡 추격",spawn_interval:2.3,max_enemies:6,strong_chance:0.18,enemy_speed_mul:1.1,broken_bridges:[]},
   {name:"마룡의 행렬",spawn_interval:1.7,max_enemies:8,strong_chance:0.28,enemy_speed_mul:1.2,broken_bridges:[]},
@@ -220,14 +255,35 @@ const DEFAULT_DATA={version:1,levels:[
   {name:"폭풍 전야",spawn_interval:1.45,max_enemies:10,strong_chance:0.36,enemy_speed_mul:1.35,broken_bridges:[7,18]},
   {name:"마룡의 둥지",spawn_interval:1.3,max_enemies:11,strong_chance:0.4,enemy_speed_mul:1.4,broken_bridges:[6,7,17]},
   {name:"최후의 다리",spawn_interval:1.2,max_enemies:12,strong_chance:0.45,enemy_speed_mul:1.45,broken_bridges:[6,7,17,18]},
-]};
+]}
+/*__DEFAULT_DATA_END__*/
+;
 
-let data=null, initial=null, sel=0;
+let data=null, initial=null, sel=0, initialSource='';
 const $=id=>document.getElementById(id);
 const toast=msg=>{const t=$('toast');t.textContent=msg;t.classList.add('show');
   clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2200);};
+const setSource=s=>{$('source').textContent=s;};
 
-/* ── 검증: 게임 StageState._load_levels의 계약과 동일 + 에디터 범위 ── */
+/* ── 실행 취소/다시 실행: 이산 변경 "직전"에 스냅샷 push ── */
+const UNDO_CAP=50;
+let undoStack=[],redoStack=[];
+function pushUndo(){undoStack.push(JSON.stringify(data));
+  if(undoStack.length>UNDO_CAP)undoStack.shift();
+  redoStack.length=0;updateUndoButtons();}
+function updateUndoButtons(){$('undo').disabled=!undoStack.length;$('redo').disabled=!redoStack.length;}
+function doUndo(){if(!undoStack.length)return;
+  redoStack.push(JSON.stringify(data));data=JSON.parse(undoStack.pop());
+  sel=clamp(sel,0,data.levels.length-1);renderAll();}
+function doRedo(){if(!redoStack.length)return;
+  undoStack.push(JSON.stringify(data));data=JSON.parse(redoStack.pop());
+  sel=clamp(sel,0,data.levels.length-1);renderAll();}
+
+/* ── 레벨 1 핀: 게임 셀프테스트(levels-stage1-compat)가 스테이지1 값을 고정한다 ── */
+const PINNED={0:{spawn_interval:3.0,max_enemies:4,broken_bridges:[17,18]}};
+const PIN_MSG='레벨 1은 levels-stage1-compat 테스트가 고정합니다 (spawn 3.0 / max 4 / broken [17,18])';
+
+/* ── 검증(오류=내보내기 차단): 게임 StageState._load_levels의 계약 + 에디터 범위 + 핀 ── */
 function validate(d){
   const errs=[];
   if(!d||typeof d!=='object'||!Array.isArray(d.levels)||d.levels.length===0)
@@ -245,6 +301,13 @@ function validate(d){
     if(!Array.isArray(bb))errs.push(`${at}: broken_bridges가 배열이 아닙니다.`);
     else bb.forEach(b=>{if(!RIVER_ROWS.includes(Number(b)))errs.push(`${at}: broken_bridges ${b}는 강 행(${RIVER_ROWS.join(',')})이 아닙니다.`);});
   });
+  for(const i of Object.keys(PINNED)){
+    const lv=d.levels[i],pin=PINNED[i];
+    if(!lv||typeof lv!=='object')continue;
+    const bb=[...new Set((Array.isArray(lv.broken_bridges)?lv.broken_bridges:[]).map(Number))].sort((a,b)=>a-b);
+    if(Number(lv.spawn_interval)!==pin.spawn_interval||Number(lv.max_enemies)!==pin.max_enemies
+       ||bb.join()!==pin.broken_bridges.join())errs.push(PIN_MSG);
+  }
   return errs;
 }
 function normalize(d){ /* 로드 시 숫자·다리 정규화(게임과 동일 처리) */
@@ -264,7 +327,8 @@ function renderList(){
     const d=document.createElement('div');
     d.className='lv'+(i===sel?' sel':'');
     const diff=Math.round(difficulty(lv)*100);
-    d.innerHTML=`<span class="no">${i+1}</span><span class="nm">${esc(lv.name)}</span><span class="diff">난이도 ${diff}</span>`;
+    const lock=PINNED[i]?`<span class="lock" title="${PIN_MSG}">🔒</span>`:'';
+    d.innerHTML=`<span class="no">${i+1}</span><span class="nm">${esc(lv.name)}</span>${lock}<span class="diff" title="휴리스틱 점수">난이도 ${diff}</span>`;
     d.onclick=()=>{sel=i;renderAll();};
     el.appendChild(d);
   });
@@ -286,6 +350,7 @@ function renderForm(){
     const band=z<10?'첫 강':'둘째 강';
     l.innerHTML=`<input type="checkbox" ${lv.broken_bridges.includes(z)?'checked':''}> 행 ${z} <small style="color:var(--ink-dim)">(${band})</small>`;
     l.querySelector('input').onchange=e=>{
+      pushUndo();
       lv.broken_bridges=e.target.checked
         ?[...lv.broken_bridges,z].sort((a,b)=>a-b)
         :lv.broken_bridges.filter(v=>v!==z);
@@ -312,9 +377,9 @@ function renderBoard(){
         else fill=(x+z)%2?'var(--water2)':'var(--water)';
       }else if(lane==='path')fill=(x+z)%2?'var(--path)':'#96704a';
       else fill=(x+z)%2?'var(--grass2)':'var(--grass)';
-      svg.push(`<rect x="${px}" y="${y}" width="${CELL}" height="${CELL}" fill="${fill}"/>`);
+      svg.push(`<rect x="${px}" y="${y}" width="${CELL}" height="${CELL}" fill="${fill}"${lane==='river'?' class="rv"':''}/>`);
       if(lane==='river'&&isBridgeCol(x)&&lv.broken_bridges.includes(z))
-        svg.push(`<rect x="${px+2}" y="${y+3.5}" width="${CELL-4}" height="3" rx="1" fill="#8a4b3c" transform="rotate(${(x+z)%2?14:-12} ${px+CELL/2} ${y+CELL/2})"/>`);
+        svg.push(`<rect class="rv" x="${px+2}" y="${y+3.5}" width="${CELL-4}" height="3" rx="1" fill="#8a4b3c" transform="rotate(${(x+z)%2?14:-12} ${px+CELL/2} ${y+CELL/2})"/>`);
     }
   }
   /* 포탈(상단 중앙)·마차 출발(하단 중앙) */
@@ -330,17 +395,18 @@ function renderChart(){
   const X=i=>n===1?(L+w-R)/2:L+( w-L-R)*i/(n-1);
   const Y=v=>T+(h-T-B)*(1-clamp(v,0,1));
   const series=[
-    {k:'spawn_interval',label:'스폰압박',color:'#f4d97b'},
-    {k:'max_enemies',label:'동시 적',color:'#8fd0ff'},
-    {k:'strong_chance',label:'강적',color:'#ff9d8a'},
-    {k:'enemy_speed_mul',label:'속도',color:'#b7e39b'},
+    {label:'압박(적/초·로그)',color:'#e79bd8',v:lv=>pressureNorm(lv)},
+    {label:'스폰 간격',color:'#f4d97b',v:lv=>norm('spawn_interval',lv.spawn_interval)},
+    {label:'동시 적',color:'#8fd0ff',v:lv=>norm('max_enemies',lv.max_enemies)},
+    {label:'강적',color:'#ff9d8a',v:lv=>norm('strong_chance',lv.strong_chance)},
+    {label:'속도',color:'#b7e39b',v:lv=>norm('enemy_speed_mul',lv.enemy_speed_mul)},
   ];
   const svg=[`<rect x="${L}" y="${T}" width="${w-L-R}" height="${h-T-B}" fill="rgba(0,0,0,.18)" rx="6"/>`];
   [0,.5,1].forEach(g=>svg.push(
     `<line x1="${L}" y1="${Y(g)}" x2="${w-R}" y2="${Y(g)}" stroke="rgba(255,255,255,.12)"/>`,
     `<text x="${L-4}" y="${Y(g)+3}" font-size="8" text-anchor="end" fill="#b9c4ae">${g}</text>`));
   for(const s of series){
-    const pts=data.levels.map((lv,i)=>`${X(i)},${Y(norm(s.k,lv[s.k]))}`).join(' ');
+    const pts=data.levels.map((lv,i)=>`${X(i)},${Y(s.v(lv))}`).join(' ');
     svg.push(`<polyline points="${pts}" fill="none" stroke="${s.color}" stroke-width="1.6" opacity=".9"/>`);
   }
   const dpts=data.levels.map((lv,i)=>`${X(i)},${Y(difficulty(lv))}`).join(' ');
@@ -351,21 +417,30 @@ function renderChart(){
   });
   $('chart').innerHTML=svg.join('');
   $('chart-legend').innerHTML=series.map(s=>`<span><i style="background:${s.color}"></i>${s.label}</span>`).join('')
-    +'<span><i style="background:#fff"></i><b>종합 난이도</b></span>';
+    +'<span title="가중합 W 기반 근사 지표 — 실제 플레이 난이도와 다를 수 있음"><i style="background:#fff"></i><b>종합 난이도(휴리스틱)</b></span>';
 }
 
 function renderIO(){
   $('jsontext').value=JSON.stringify(data,null,2);
-  const errs=validate(data);
-  $('errors').innerHTML=errs.length
-    ?('⚠ '+errs.slice(0,8).join('\n⚠ ')+(errs.length>8?`\n… 외 ${errs.length-8}건`:''))
-    :'<span class="ok">✓ 스키마 유효 — 게임(StageState)이 그대로 읽을 수 있습니다.</span>';
+  const errs=validate(data),warns=lintWarnings(data);
+  const out=[];
+  errs.slice(0,8).forEach(m=>out.push('✕ '+esc(m)));
+  if(errs.length>8)out.push(`… 외 ${errs.length-8}건`);
+  if(!errs.length)out.push('<span class="ok">✓ 스키마 유효 — 게임(StageState)이 그대로 읽을 수 있습니다.</span>');
+  warns.slice(0,6).forEach(m=>out.push(`<span class="warn">⚠ ${esc(m)}</span>`));
+  if(warns.length>6)out.push(`<span class="warn">… 경고 외 ${warns.length-6}건</span>`);
+  $('errors').innerHTML=out.join('\n');
 }
-function renderAll(){renderList();renderForm();renderBoard();renderChart();renderIO();}
+function renderAll(){renderList();renderForm();renderBoard();renderChart();renderIO();updateUndoButtons();}
 function refresh(){renderList();renderBoard();renderChart();renderIO();}
 
-/* ── 편집 이벤트 ── */
-$('f-name').addEventListener('input',e=>{data.levels[sel].name=e.target.value;refresh();});
+/* ── 편집 이벤트 (undo는 이산 단위: 이름은 포커스당 1회, 슬라이더는 드래그당 1회) ── */
+let namePushed=false;
+$('f-name').addEventListener('focus',()=>{namePushed=false;});
+$('f-name').addEventListener('input',e=>{
+  if(!namePushed){pushUndo();namePushed=true;}
+  data.levels[sel].name=e.target.value;refresh();});
+$('f-name').addEventListener('change',()=>{namePushed=false;});
 [['spawn','spawn_interval'],['max','max_enemies'],['strong','strong_chance'],['speed','enemy_speed_mul']]
 .forEach(([ui,key])=>{
   const apply=v=>{
@@ -373,22 +448,54 @@ $('f-name').addEventListener('input',e=>{data.levels[sel].name=e.target.value;re
     n=p.dec===0?Math.round(n):round(n,p.dec);
     data.levels[sel][key]=n;bindPair(ui,n);refresh();
   };
-  $('r-'+ui).addEventListener('input',e=>apply(e.target.value));
-  $('f-'+ui).addEventListener('change',e=>apply(e.target.value));
+  let dragPushed=false;
+  $('r-'+ui).addEventListener('input',e=>{
+    if(!dragPushed){pushUndo();dragPushed=true;}
+    apply(e.target.value);});
+  $('r-'+ui).addEventListener('change',()=>{dragPushed=false;});
+  $('f-'+ui).addEventListener('change',e=>{pushUndo();apply(e.target.value);});
+});
+
+/* ── 보드 클릭: 강 행이면 그 행의 파괴 다리를 토글(데이터 모델은 행 단위) ── */
+$('board').addEventListener('click',e=>{
+  if(!data)return;
+  const rc=$('board').getBoundingClientRect();
+  if(!rc.width||!rc.height)return;
+  const CELL=10;
+  const vx=(e.clientX-rc.left)*190/rc.width, vy=(e.clientY-rc.top)*306/rc.height;
+  const x=Math.floor(vx/CELL);
+  const z=ROWS-1-Math.floor((vy-3)/CELL); /* renderBoard의 y=(ROWS-1-z)*CELL+3 역산 */
+  if(x<0||x>=COLS||z<0||z>=ROWS||laneType(z)!=='river')return;
+  pushUndo();
+  const lv=data.levels[sel];
+  lv.broken_bridges=lv.broken_bridges.includes(z)
+    ?lv.broken_bridges.filter(v=>v!==z)
+    :[...lv.broken_bridges,z].sort((a,b)=>a-b);
+  renderForm();refresh();
 });
 
 /* ── 목록 조작 ── */
-$('add').onclick=()=>{const lv=structuredClone(data.levels[data.levels.length-1]);
+$('add').onclick=()=>{pushUndo();const lv=structuredClone(data.levels[data.levels.length-1]);
   lv.name=NAME_POOL[data.levels.length]??`레벨 ${data.levels.length+1}`;
   data.levels.push(lv);sel=data.levels.length-1;renderAll();};
-$('dup').onclick=()=>{const lv=structuredClone(data.levels[sel]);lv.name+=' (복제)';
+$('dup').onclick=()=>{pushUndo();const lv=structuredClone(data.levels[sel]);lv.name+=' (복제)';
   data.levels.splice(sel+1,0,lv);sel++;renderAll();};
-$('del').onclick=()=>{if(data.levels.length<=1)return;
+$('del').onclick=()=>{if(data.levels.length<=1)return;pushUndo();
   data.levels.splice(sel,1);sel=clamp(sel,0,data.levels.length-1);renderAll();};
-$('up').onclick=()=>{if(sel===0)return;
+$('up').onclick=()=>{if(sel===0)return;pushUndo();
   [data.levels[sel-1],data.levels[sel]]=[data.levels[sel],data.levels[sel-1]];sel--;renderAll();};
-$('down').onclick=()=>{if(sel>=data.levels.length-1)return;
+$('down').onclick=()=>{if(sel>=data.levels.length-1)return;pushUndo();
   [data.levels[sel+1],data.levels[sel]]=[data.levels[sel],data.levels[sel+1]];sel++;renderAll();};
+
+/* ── undo/redo 버튼·단축키 ── */
+$('undo').onclick=doUndo; $('redo').onclick=doRedo;
+document.addEventListener('keydown',e=>{
+  if(!(e.metaKey||e.ctrlKey)||e.key.toLowerCase()!=='z')return;
+  const t=e.target,tag=t&&t.tagName;
+  if(tag==='TEXTAREA'||(tag==='INPUT'&&(t.type==='text'||t.type==='number')))return; /* 네이티브 undo 존중 */
+  e.preventDefault();
+  if(e.shiftKey)doRedo();else doUndo();
+});
 
 /* ── 제너레이터(결정론: 같은 입력 → 같은 출력) ── */
 const BRIDGE_LADDER={ /* 파괴 개수 k → 행 조합(후반가중은 둘째 강부터 잠근다: 포탈 직전이 더 험난) */
@@ -396,6 +503,8 @@ const BRIDGE_LADDER={ /* 파괴 개수 k → 행 조합(후반가중은 둘째 �
   alternate:[[],[6],[17],[6,7],[17,18],[6,17],[7,18],[6,7,17],[6,7,17,18]],
 };
 $('generate').onclick=()=>{
+  if(!confirm('현재 '+data.levels.length+'개 레벨을 전부 교체합니다. 계속할까요? (실행 취소 가능)'))return;
+  pushUndo();
   const count=Math.round(clamp(Number($('g-count').value)||10,2,20));
   const g=clamp(Number($('g-ease').value)||1.15,.5,2.5);
   const rng={spawn_interval:[$('g-spawn0'),$('g-spawn1')],max_enemies:[$('g-max0'),$('g-max1')],
@@ -429,33 +538,95 @@ $('generate').onclick=()=>{
 });
 
 /* ── 입출력 ── */
-$('download').onclick=()=>{
+/* 내보내기 하드 게이트: 오류(게임/테스트 계약 위반)가 있으면 confirm으로만 우회 */
+function exportGate(action){
   const errs=validate(data);
+  if(!errs.length)return true;
+  return confirm(`오류 ${errs.length}건:\n· ${errs.slice(0,8).join('\n· ')}`
+    +(errs.length>8?`\n… 외 ${errs.length-8}건`:'')
+    +`\n\n오류가 있으면 게임이 기본 레벨로 폴백하거나 테스트가 깨집니다. 그래도 ${action}할까요?`);
+}
+
+/* ── 로컬 저장(File System Access API) — 미지원 브라우저는 버튼 숨김, 다운로드로 폴백.
+   파일 핸들은 IndexedDB에 보존해 다음 방문에도 같은 파일로 저장(권한은 클릭 제스처에서 재요청). */
+const FS_OK='showSaveFilePicker' in window;
+let fsHandle=null;
+const idbOpen=()=>new Promise((res,rej)=>{
+  const q=indexedDB.open('levels-editor',1);
+  q.onupgradeneeded=()=>q.result.createObjectStore('handles');
+  q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);
+});
+const idbGet=k=>idbOpen().then(db=>new Promise((res,rej)=>{
+  const q=db.transaction('handles').objectStore('handles').get(k);
+  q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);}));
+const idbSet=(k,v)=>idbOpen().then(db=>new Promise((res,rej)=>{
+  const q=db.transaction('handles','readwrite').objectStore('handles').put(v,k);
+  q.onsuccess=()=>res();q.onerror=()=>rej(q.error);}));
+async function grantWrite(h){ /* 사용자 제스처(클릭) 안에서만 requestPermission 가능 */
+  if(!h)return false;
+  let p=await h.queryPermission({mode:'readwrite'});
+  if(p==='prompt')p=await h.requestPermission({mode:'readwrite'});
+  return p==='granted';
+}
+if(FS_OK)$('save').hidden=false;
+$('save').onclick=async()=>{
+  if(!exportGate('저장'))return;
+  try{
+    if(!fsHandle||!(await grantWrite(fsHandle))){
+      fsHandle=await showSaveFilePicker({suggestedName:'levels.json',
+        types:[{description:'JSON',accept:{'application/json':['.json']}}]});
+      await idbSet('levels',fsHandle).catch(()=>{});
+    }
+    const w=await fsHandle.createWritable();
+    await w.write(JSON.stringify(data,null,2)+'\n');await w.close();
+    setSource('데이터: 로컬 파일 연결됨');
+    toast('levels.json에 저장됨');
+  }catch(e){
+    if(e&&e.name==='AbortError')return;
+    toast('저장 실패: '+(e&&e.message||e));
+  }
+};
+$('download').onclick=()=>{
+  if(!exportGate('다운로드'))return;
   const blob=new Blob([JSON.stringify(data,null,2)+'\n'],{type:'application/json'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='levels.json';a.click();
   URL.revokeObjectURL(a.href);
-  toast(errs.length?`⚠ 경고 ${errs.length}건과 함께 다운로드됨`:'levels.json 다운로드 — Game/levels/에 덮어쓰세요');
+  toast('levels.json 다운로드 — Game/levels/에 덮어쓰세요');
 };
 $('copy').onclick=async()=>{
-  try{await navigator.clipboard.writeText(JSON.stringify(data,null,2)+'\n');toast('클립보드에 복사됨');}
+  const errs=validate(data);
+  try{await navigator.clipboard.writeText(JSON.stringify(data,null,2)+'\n');
+    toast(errs.length?`⚠ 오류 ${errs.length}건 포함 — 클립보드에 복사됨`:'클립보드에 복사됨');}
   catch(e){toast('복사 실패 — 텍스트 영역에서 직접 복사하세요');}
 };
-$('open').onclick=()=>$('file').click();
+$('open').onclick=async()=>{ /* FS API가 있으면 핸들을 유지해 "열었던 파일에 저장" */
+  if(!('showOpenFilePicker' in window)){$('file').click();return;}
+  try{
+    const [h]=await showOpenFilePicker({types:[{description:'JSON',accept:{'application/json':['.json']}}]});
+    const t=await(await h.getFile()).text();
+    if(!loadText(t,`파일 "${h.name}" 로드됨`))return;
+    if(FS_OK){fsHandle=h;await idbSet('levels',h).catch(()=>{});setSource('데이터: 로컬 파일 연결됨');}
+    else setSource('데이터: 로컬 파일');
+  }catch(e){if(!(e&&e.name==='AbortError'))toast('파일 열기 실패: '+(e&&e.message||e));}
+};
 $('file').addEventListener('change',e=>{
   const f=e.target.files[0];if(!f)return;
-  f.text().then(t=>loadText(t,`파일 "${f.name}" 로드됨`)).catch(()=>toast('파일 읽기 실패'));
+  f.text().then(t=>{if(loadText(t,`파일 "${f.name}" 로드됨`))setSource('데이터: 로컬 파일');})
+    .catch(()=>toast('파일 읽기 실패'));
   e.target.value='';
 });
 $('fromtext').onclick=()=>loadText($('jsontext').value,'텍스트 JSON 적용됨');
-$('reset').onclick=()=>{data=structuredClone(initial);sel=0;renderAll();toast('처음 상태로 되돌림');};
+$('reset').onclick=()=>{pushUndo();data=structuredClone(initial);sel=0;renderAll();
+  setSource(initialSource);toast('처음 상태로 되돌림');};
 
 function loadText(t,okMsg){
   try{
     const d=JSON.parse(t);
     const errs=validate(d);
-    if(errs.length){$('errors').textContent='⚠ 적용 안 함:\n'+errs.slice(0,8).join('\n');toast('스키마 오류 — 적용 안 함');return;}
-    data=normalize(d);sel=0;renderAll();toast(okMsg);
-  }catch(e){toast('JSON 파싱 실패: '+e.message);}
+    if(errs.length){$('errors').textContent='⚠ 적용 안 함:\n'+errs.slice(0,8).join('\n');toast('스키마 오류 — 적용 안 함');return false;}
+    pushUndo();
+    data=normalize(d);sel=0;renderAll();toast(okMsg);return true;
+  }catch(e){toast('JSON 파싱 실패: '+e.message);return false;}
 }
 
 /* ── 초기화: 같은 폴더의 levels.json(사이트 빌드가 복사) → 실패 시 내장 기본값 ── */
@@ -465,9 +636,11 @@ function loadText(t,okMsg){
     if(!r.ok)throw 0;
     const d=await r.json();
     if(validate(d).length)throw 0;
-    data=normalize(d);
-  }catch(e){data=structuredClone(DEFAULT_DATA);}
+    data=normalize(d);initialSource='데이터: 사이트 스냅샷';
+  }catch(e){data=structuredClone(DEFAULT_DATA);initialSource='데이터: 내장 기본값';}
+  setSource(initialSource);
   initial=structuredClone(data);
+  if(FS_OK)fsHandle=await idbGet('levels').catch(()=>null)||null; /* 저장은 클릭 시 권한 재확인 */
   renderAll();
 })();
 </script>

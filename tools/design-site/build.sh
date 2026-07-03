@@ -36,9 +36,70 @@ cp "$ROOT/Game/docs/features/260627-gilgeonneo-yongsadeul-mockup/mockup-ingame.p
 cp "$SRC"/diagrams/*.svg "$OUT/assets/" # pre-rendered mermaid infographics (source: wiki/*.md)
 cp "$SRC/_headers" "$OUT/_headers"
 
+# Drift gate: levels.html hard-codes game-rule constants (COLS/ROWS, RIVER_BANDS/
+# PATH_ROWS, BRIDGE_HALF) that must mirror the GDScript source of truth. Extract
+# the values from GridUtil.gd/LaneConfig.gd, rebuild the exact JS lines levels.html
+# is expected to contain, and fail the build on any mismatch. To re-sync after a
+# game-rule change: edit the "게임 규칙 상수" block at the top of levels.html's
+# <script> to the values printed in the error, then re-run this script.
+GRID_GD="$ROOT/Game/scripts/GridUtil.gd"
+LANE_GD="$ROOT/Game/scripts/LaneConfig.gd"
+LV_HTML="$SRC/levels.html"
+GD_COLS="$(sed -n 's/^const COLS := \([0-9][0-9]*\).*/\1/p' "$GRID_GD")"
+GD_ROWS="$(sed -n 's/^const ROWS := \([0-9][0-9]*\).*/\1/p' "$GRID_GD")"
+GD_BRIDGE_HALF="$(sed -n 's/^const BRIDGE_HALF := \([0-9][0-9]*\).*/\1/p' "$LANE_GD")"
+gd_vec_pairs() { # print "a b" per Vector2i(a, b) on the named const's line
+  grep "^const $1 :=" "$2" | grep -o 'Vector2i([0-9][0-9]*, [0-9][0-9]*)' \
+    | sed 's/Vector2i(\([0-9]*\), \([0-9]*\))/\1 \2/'
+}
+GD_RIVER_JS="$(gd_vec_pairs RIVER_BANDS "$LANE_GD" \
+  | awk '{o=o (o?",":"") "["$1","$2"]"} END{if(o)print "["o"]"}')"
+GD_PATH_ROWS_JS="$(gd_vec_pairs PATH_BANDS "$LANE_GD" \
+  | awk '{for(i=$1;i<=$2;i++)o=o (o?",":"") i} END{if(o)print "["o"]"}')"
+[ -n "$GD_COLS" ] && [ -n "$GD_ROWS" ] && [ -n "$GD_BRIDGE_HALF" ] \
+  && [ -n "$GD_RIVER_JS" ] && [ -n "$GD_PATH_ROWS_JS" ] || {
+  echo "ERROR: levels.html game-rule constants drift gate: failed to extract" \
+       "constants from GridUtil.gd/LaneConfig.gd (GDScript format changed?)" >&2
+  exit 1
+}
+DRIFT=0
+expect_js() { # $1 = exact JS text levels.html must contain
+  grep -qF "$1" "$LV_HTML" || {
+    echo "ERROR: levels.html game-rule constants drift — expected '$1' (derived" \
+         "from Game/scripts). Re-sync the constants block in levels.html." >&2
+    DRIFT=1
+  }
+}
+expect_js "const COLS=$GD_COLS, ROWS=$GD_ROWS;"
+expect_js "const RIVER_BANDS=$GD_RIVER_JS, PATH_ROWS=$GD_PATH_ROWS_JS;"
+expect_js "const BRIDGE_CENTER=Math.floor(COLS/2), BRIDGE_HALF=$GD_BRIDGE_HALF;"
+[ "$DRIFT" -eq 0 ] || exit 1
+
 # Level design tool: static editor page + the live level data it edits.
 # levels.html fetches ./levels.json at load, so ship the current game data with the site.
-cp "$SRC/levels.html" "$OUT/levels.html"
+# The OUTPUT copy additionally gets Game/levels/levels.json spliced between the
+# __DEFAULT_DATA_START/END__ markers so the built-in fallback matches the game.
+# The source levels.html keeps its own valid literal (works via file://) and is
+# never modified — the build stays idempotent.
+if command -v python3 >/dev/null 2>&1; then
+  python3 -m json.tool "$ROOT/Game/levels/levels.json" >/dev/null || {
+    echo "ERROR: Game/levels/levels.json is not valid JSON; refusing to splice" >&2
+    exit 1
+  }
+fi
+awk -v jsonfile="$ROOT/Game/levels/levels.json" '
+  /__DEFAULT_DATA_START__/ { print
+    while ((getline l < jsonfile) > 0) print l
+    close(jsonfile); skip = 1; next }
+  /__DEFAULT_DATA_END__/ { skip = 0 }
+  skip { next }
+  { print }
+' "$SRC/levels.html" > "$OUT/levels.html"
+MARKS="$(grep -c '__DEFAULT_DATA_' "$OUT/levels.html" || true)"
+[ -s "$OUT/levels.html" ] && [ "$MARKS" -eq 2 ] && grep -qF '"levels"' "$OUT/levels.html" || {
+  echo "ERROR: DEFAULT_DATA splice failed in $OUT/levels.html (markers=$MARKS)" >&2
+  exit 1
+}
 cp "$ROOT/Game/levels/levels.json" "$OUT/levels.json"
 
 # Wiki summary pages embed mermaid diagrams; the site ships them as the

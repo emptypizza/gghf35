@@ -6,6 +6,7 @@ wiki-backlog	요약	백로그 사분면 요약	wiki/Backlog.md
 design	설계	게임 설계서 (단일 진실)	Game/docs/features/260614-grail-escort-prototype/design.md
 plan	설계	프로토타입 구현 계획	Game/docs/features/260614-grail-escort-prototype/plan.md
 leveltool	설계	레벨 디자인 툴 (JSON+에디터)	Game/docs/features/260702-level-design-tool/design.md
+leveltool-improve	설계	레벨 툴 개선안 (07-03)	Game/docs/features/260703-level-tool-improvements/plan.md
 mockup	마일스톤	길건너용사들 목업 기획	Game/docs/features/260627-gilgeonneo-yongsadeul-mockup/plan.md
 visual	마일스톤	mokup1 비주얼 업그레이드	Game/docs/features/260628-mokup1-visual-upgrade/plan.md
 pixelart	마일스톤	픽셀아트 인게임 업그레이드	Game/docs/features/260630-pixelart-ingame-upgrade/plan.md
@@ -14,4 +15,5 @@ density	마일스톤	비주얼 밀도 업그레이드	Game/docs/features/260702-
 site	마일스톤	기획 사이트 재정비	Game/docs/features/260702-design-site-refresh/plan.md
 voxel	마일스톤	복셀 고블린·포탈·다리 파괴	Game/docs/features/260702-voxel-goblin-portal/plan.md
 onigirl	마일스톤	ONIGIRL00 어셋·Spine 반입	Game/docs/features/260703-onigirl-assets-spine/plan.md
+bugtop10	마일스톤	버그·개선 Top 10 (07-03)	Game/docs/features/260703-bug-improvement-top10/plan.md
 progress-260626	아카이브	GDScript 이관 핸드오프 (06-26)	Game/docs/features/260626-gdscript-migration-polish/progress.md
