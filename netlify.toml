@@ -1,0 +1,5 @@
+# Netlify config for the internal design-manual static site.
+# The publish folder is the build artifact of tools/design-site/build.sh —
+# pinned here so a deploy can never pick up Game/build/ (contains the ~100MB APK).
+[build]
+  publish = "Game/build/design-site"

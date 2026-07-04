@@ -1,4 +1,4 @@
-# agent-sprite-forge — Claude Code 적용 메모
+# agent-sprite-forge — Claude Code / OpenAI Codex 적용 메모
 
 이 폴더의 두 스킬(`generate2dsprite`, `generate2dmap`)은
 [agent-sprite-forge](https://github.com/0x0funky/agent-sprite-forge) 를 이 repo의
@@ -15,6 +15,13 @@ Claude Code 스킬로 설치한 것이다. SKILL.md / references / scripts 는 *
 - `$CODEX_HOME/generated_images/...` 경로 → 생성된 raw PNG를 작업 폴더로 복사해서 쓴다.
 
 스킬 워크플로(에셋 계획 → 프롬프트 직접 작성 → raw 생성 → 로컬 후처리 → QC)는 그대로 따른다.
+
+OpenAI Codex에서 실행할 때는 별도 Higgsfield 매핑이 필요 없다:
+
+- 원본 스킬의 `image_gen` 호출은 Codex의 내장 `$imagegen`/이미지 생성 도구를 사용한다.
+- 현재 OpenAI 문서 기준 Codex 내장 이미지 생성은 `gpt-image-2`를 사용한다.
+- 대량 생성은 `OPENAI_API_KEY`를 설정한 뒤 OpenAI Image API의 `gpt-image-2` 경로로 돌리면 Codex 사용량 대신 API 과금으로 처리할 수 있다.
+- 마젠타 시트 후처리 파이프라인은 동일하게 유지한다: `solid flat magenta (#FF00FF) background, no gradients, no text`.
 
 ## 2) Python 후처리 스크립트 실행
 
@@ -57,9 +64,10 @@ Claude Code에서 자연어로 호출하면 된다. 예:
 - 즉 아래 한 흐름으로 시트만 만들면 적이 자동으로 생성 스프라이트를 쓴다.
 
 ```bash
-# 1) 마젠타 raw 시트 생성: image_gen → 이 세션에선 generate_image(higgsfield) MCP.
+# 1) 마젠타 raw 시트 생성: OpenAI Codex에선 $imagegen/image_gen(gpt-image-2),
+#    Claude Code에선 generate_image(higgsfield) MCP.
 #    프롬프트엔 "2x2 grid, solid flat magenta #FF00FF, no text, centered, no edge crossing" 유지.
-#    (※ 2026-06-27 기준 higgsfield 워크스페이스 'Out of credits' → 크레딧 충전 또는 다른 image-gen 백엔드 필요)
+#    (※ higgsfield 크레딧이 없으면 OpenAI Codex 내장 이미지 생성 또는 OpenAI Image API 사용)
 # 2) 후처리(마젠타 제거 → 투명 시트/프레임/GIF):
 .claude/skills/.venv/bin/python \
   .claude/skills/generate2dsprite/scripts/generate2dsprite.py process \

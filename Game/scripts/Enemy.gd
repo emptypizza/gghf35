@@ -17,12 +17,37 @@ var _anim_t: float = 0.0
 var _cell: Vector2i
 var _target_pos: Vector3
 var _has_target := false
+var _flying := false         # bat 등 비행 적: 물 위를 직진(우회 안 함). 지상 적은 다리로 우회.
+var _bob := false            # 정적 glb(애니 없음)일 때만 절차적 bob/breathing으로 생동감 부여.
+var _base_y := 0.0           # glb 몸통 기준 높이(비행 적은 띄움). bob는 이 값 주위로 진동.
 
-# 적 메시: 일반 몬스터(잡몹)=고블린 스프라이트(sprite-forge), 강한 적=Boogeyman glb(크고 느림).
-# 둘 다 없으면 프리미티브 박스로 폴백. (Crow glb는 GameManager에서 마차 호위 동료로 사용)
+# 적 메시 우선순위(일반 몹): ① 몬스터 glb(있으면) → ② 스프라이트 시트 → ③ 프리미티브 박스.
+# 강한 적은 Boogeyman glb(크고 느림).
 const ENEMY_STRONG_GLB := "res://scripts/glbs/Boogeyman 01.glb"
 const STRONG_HEIGHT := 1.6
 const MODEL_YAW_OFFSET := PI
+
+# 일반 몬스터 "종(species)" 목록 — 각 종은 glb(디스크에 있으면 우선, 방향 회전+bob으로 3D)
+# 또는 픽셀 시트로 렌더된다. 종 단위로 고르므로 goblin.glb만 있어도 slime/skeleton/bat은
+# 시트를 유지해 다양성이 산다. glb를 glbs/에 떨궈 넣기만 하면 그 종만 자동 3D 업그레이드
+# (Enemy.gd 무수정 — 현재 goblin.glb는 build_goblin_glb.gd 절차 복셀, AI 생성물로 교체 가능).
+# native 높이는 glb마다 제각각이라 CharacterMesh.NATIVE_HEIGHT에 실측값을 등록해야 한다.
+const SPECIES := [
+	{"glb": "res://scripts/glbs/goblin.glb", "height": 1.15, "flying": false, "sheet": "res://scripts/gen/goblin/sheet-transparent.png"},
+	{"glb": "res://scripts/glbs/slime.glb", "height": 0.9, "flying": false, "sheet": "res://scripts/gen/slime/sheet-transparent.png"},
+	{"glb": "res://scripts/glbs/skeleton.glb", "height": 1.25, "flying": false, "sheet": "res://scripts/gen/skeleton/sheet-transparent.png"},
+	{"glb": "res://scripts/glbs/bat.glb", "height": 0.8, "flying": true, "sheet": "res://scripts/gen/bat/sheet-transparent.png"},
+]
+const FLYING_GLB_Y := 1.0  # 비행 glb 몸통 기준 높이(그림자는 지면 유지 → 부양감).
+
+# 재활용 폴백: AI 몬스터 glb가 아직 없을 때 지상 잡몹은 보유 Boogeyman glb를 작게 써서 "방향별 3D"를
+# 지금 당장 만족시킨다(강한 적 1.6보다 작은 1.1 → 강·약 구분 유지). Warrior=주인공,
+# Wizard=영웅이라 적으로 재활용 시 혼동 → Boogeyman만 안전. AI glb가 glbs/에 들어오면
+# NORMAL_GLBS 분기가 우선이라 자동으로 그쪽으로 업그레이드된다.
+const REUSE_GROUND_GLB := "res://scripts/glbs/Boogeyman 01.glb"
+const REUSE_GROUND_HEIGHT := 1.1
+const BAT_SHEET := "res://scripts/gen/bat/sheet-transparent.png"
+const FLYING_REUSE_CHANCE := 0.3  # 재활용 모드에서 비행 잡몹(bat 스프라이트) 비율(물 위 직진 + 다양성 유지).
 
 # generate2dsprite 파이프라인으로 만든 일반 몬스터 스프라이트 시트들(2x2 idle 빌보드).
 # 존재하는 것 중 하나를 랜덤으로 골라 써서 잡몹 종류에 변화를 준다. 하나도 없으면 프리미티브 폴백.
@@ -49,12 +74,58 @@ func _ready() -> void:
 func _build_visual() -> void:
 	var is_strong := hp >= 2
 	speed = 1.4 if is_strong else 1.6
-	# 강한 적만 Boogeyman 3D 메시. 일반 몬스터는 고블린 스프라이트로.
+	# 강한 적(보스): Boogeyman 3D 메시 유지(크고 애니 보유 — 목업의 검은 거미형 보스와 일치).
 	if is_strong and _build_glb():
 		return
-	if _build_sprite(is_strong):
+	# 일반 몹: 종 단위 선택 — 그 종의 glb가 있으면 3D(방향 회전+bob), 없으면 그 종의 픽셀 시트.
+	if not is_strong and _build_species():
+		return
+	# 종 에셋이 하나도 없을 때만: Boogeyman 재활용(지상)/bat 시트(비행) → 프리미티브.
+	if not is_strong and _build_reuse_glb():
+		return
+	if _build_sprite(is_strong, "" if is_strong else BAT_SHEET):
 		return
 	_build_primitive(is_strong)
+
+# 일반 몹 메시: SPECIES에서 에셋(glb 또는 시트)이 있는 종을 랜덤으로 골라 렌더한다.
+# glb가 있으면 우선(_model 세팅 → _process가 이동 방향 회전, 정적 메시는 절차 bob),
+# 없으면 그 종의 시트. glb 로드 실패 시 같은 종의 시트로 한 번 더 폴백한다.
+func _build_species() -> bool:
+	var avail: Array = []
+	for s in SPECIES:
+		if ResourceLoader.exists(String(s["glb"])) or ResourceLoader.exists(String(s["sheet"])):
+			avail.append(s)
+	if avail.is_empty():
+		return false
+	var chosen: Dictionary = avail[randi() % avail.size()]
+	if ResourceLoader.exists(String(chosen["glb"])) and _build_glb_entry(chosen):
+		return true
+	return _build_sprite(false, String(chosen["sheet"]))
+
+# 종 에셋이 전무할 때의 재활용 폴백: 일부는 비행 bat 스프라이트(false 반환 → 호출부가 처리),
+# 나머지는 지상 Boogeyman을 작게(1.1) 써서 "방향별 3D"를 유지한다.
+func _build_reuse_glb() -> bool:
+	if randf() < FLYING_REUSE_CHANCE:
+		return false
+	return _build_glb_entry({"glb": REUSE_GROUND_GLB, "height": REUSE_GROUND_HEIGHT, "flying": false})
+
+# entry={glb,height,flying} 한 건으로 _model/그림자/회전·bob 상태를 세팅. AI glb·재활용 공용.
+func _build_glb_entry(entry: Dictionary) -> bool:
+	var built := CharacterMesh.build(String(entry["glb"]), float(entry["height"]))
+	if built.is_empty():
+		return false
+	_model = built["pivot"]
+	_visual = _model
+	_anim = built.get("anim")
+	_flying = bool(entry.get("flying", false))
+	_base_y = FLYING_GLB_Y if _flying else 0.0
+	_bob = _anim == null  # 애니가 없는 정적 메시만 절차적 bob.
+	if _anim != null:
+		CharacterMesh.play_loop(_anim, ["Walk01", "Walk", "Move01", "Chase01", "Run01", "Idle"])
+	_model.position.y = _base_y
+	add_child(_model)
+	add_child(CharacterMesh.make_blob_shadow(0.45))  # 일반 glb: blob 접지 그림자(directional 그림자도 받음).
+	return true
 
 func _build_glb() -> bool:
 	var built := CharacterMesh.build(ENEMY_STRONG_GLB, STRONG_HEIGHT, ["Idle", "Idle01", "Idle02"])
@@ -70,14 +141,20 @@ func _build_glb() -> bool:
 	add_child(CharacterMesh.make_blob_shadow(0.55))  # 큰 적: 둥근 blob 접지 그림자(glb는 directional 그림자도 받음).
 	return true
 
-func _build_sprite(is_strong: bool) -> bool:
-	var avail: Array = []
-	for p in GEN_SHEETS:
-		if ResourceLoader.exists(p):
-			avail.append(p)
-	if avail.is_empty():
-		return false
-	var tex: Texture2D = load(avail[randi() % avail.size()])
+func _build_sprite(is_strong: bool, force_sheet := "") -> bool:
+	var chosen := ""
+	if force_sheet != "" and ResourceLoader.exists(force_sheet):
+		chosen = force_sheet  # 재활용 모드의 비행 잡몹: bat 시트 우선.
+	else:
+		var avail: Array = []
+		for p in GEN_SHEETS:
+			if ResourceLoader.exists(p):
+				avail.append(p)
+		if avail.is_empty():
+			return false
+		chosen = avail[randi() % avail.size()]
+	_flying = chosen.contains("/bat/")  # 박쥐는 비행 → 물 위를 직진(우회 안 함)
+	var tex: Texture2D = load(chosen)
 	if tex == null:
 		return false
 	_sprite = Sprite3D.new()
@@ -88,10 +165,14 @@ func _build_sprite(is_strong: bool) -> bool:
 	_sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_sprite.shaded = false
 	_sprite.transparent = true
+	# 깊이를 기록(OPAQUE_PREPASS)해 blend 큐로 옮긴 주인공(깊이 미기록)이 근접 행의 적을
+	# 잘못 덮어 그리지 않게 한다. 나무·마차·성배마차 빌보드(build_billboard 기본값)와 동일.
+	_sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_OPAQUE_PREPASS
 	# 한 프레임이 대략 1.2타일 높이가 되도록(일반 몹도 또렷이 읽히게 키움).
 	var frame_px: float = float(tex.get_height()) / float(GEN_ROWS)
 	_sprite.pixel_size = (1.5 if is_strong else 1.2) / maxf(frame_px, 1.0)
-	_sprite.position = Vector3(0, 0.62, 0)
+	# 비행 적은 공중에 떠 보이게 몸통만 띄운다(그림자는 지면 유지 → 부양감).
+	_sprite.position = Vector3(0, 1.15 if _flying else 0.62, 0)
 	add_child(_sprite)
 	_visual = _sprite
 	# 같은 시트로 바닥 실루엣 그림자(현재 프레임을 _process에서 동기화).
@@ -133,7 +214,8 @@ func _build_primitive(is_strong: bool) -> void:
 
 func _pick_next_target() -> void:
 	var grail_cell := Vector2i(_grail.cx, _grail.get_cz())
-	var step := GridUtil.step_toward(_cell, grail_cell)
+	# 지상 적은 강을 만나면 다리로 우회한다. 비행 적(bat)은 물 위를 직진.
+	var step := GridUtil.step_toward(_cell, grail_cell) if _flying else LaneConfig.ground_step(_cell, grail_cell)
 	if step == Vector2i.ZERO:
 		_has_target = false
 		return
@@ -142,12 +224,19 @@ func _pick_next_target() -> void:
 	_has_target = true
 
 func _process(delta: float) -> void:
-	# 스프라이트 모드면 idle 프레임 순환.
+	_anim_t += delta
+	# 스프라이트 모드: idle 프레임 순환.
 	if _sprite != null:
-		_anim_t += delta
 		_sprite.frame = int(_anim_t * 5.0) % (GEN_COLS * GEN_ROWS)
 		if _shadow_sprite != null:
 			_shadow_sprite.frame = _sprite.frame  # 그림자 실루엣도 같은 프레임.
+	# 정적 glb(애니 없음): 절차적 bob + 미세 breathing으로 생동감(빌보드 idle 호흡 대체).
+	elif _bob and _model != null:
+		var amp: float = 0.14 if _flying else 0.06
+		var freq: float = 4.0 if _flying else 5.0
+		_model.position.y = _base_y + sin(_anim_t * freq) * amp
+		var breath: float = 1.0 + sin(_anim_t * freq * 0.5) * 0.03
+		_model.scale = Vector3(1.0, breath, 1.0)
 
 	if stun > 0.0:
 		stun -= delta
@@ -158,11 +247,15 @@ func _process(delta: float) -> void:
 	if not _has_target:
 		_pick_next_target()
 
-	# glb 모드: 이동 방향을 바라본다. 프리미티브/스프라이트: 기절 흔들림만 리셋.
+	# glb 모드: 이동 방향을 바라본다. 스프라이트: 진행 x부호로 좌우반전. 프리미티브: 리셋.
 	if _model != null:
 		var to := _target_pos - position
 		if Vector2(to.x, to.z).length_squared() > 0.000001:
 			_model.rotation.y = atan2(to.x, to.z) + MODEL_YAW_OFFSET
+	elif _sprite != null:
+		var to := _target_pos - position
+		if absf(to.x) > 0.02:
+			_sprite.flip_h = to.x < 0.0  # 목업 고블린처럼 진행 방향을 바라보게(일부는 좌·일부는 우).
 	elif _visual != null:
 		_visual.rotation = Vector3.ZERO
 

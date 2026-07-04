@@ -1,0 +1,14 @@
+sheet-transparent.png — regenerated 2026-06-30 via higgsfield (NOT the make_goblin_raw.py procedural pipeline).
+
+Pipeline:
+  1. higgsfield z_image (model z_image, 1:1) — lowpoly 3D goblin drawn from the in-game
+     camera angle (~35 deg elevated three-quarter view, matching GameConfig.CAMERA_OFFSET
+     (0,12,-8.5) + CAMERA_LOOK_AHEAD 8.5). Prompt kept in higgsfield generation history.
+  2. higgsfield remove_background (image_background_remover) -> transparent cutout
+     (saved here as higgsfield-source.png).
+  3. PIL: crop to bbox, fit into 128x128 cells, build 256x256 2x2 idle sheet with a subtle
+     breathing squash (frames A,B,A,B) matching the existing GEN_SHEETS format
+     (Enemy.gd: GEN_COLS=2, GEN_ROWS=2, billboard Sprite3D, idle frame cycle @5fps).
+
+The procedural artifacts (make_goblin_raw.py, source-raw.png, pipeline-meta.json, preview.gif)
+are kept for history but no longer produce the shipped sheet.

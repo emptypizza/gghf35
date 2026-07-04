@@ -1,0 +1,293 @@
+
+wraith_male.png
+size: 128,128
+format: RGBA8888
+filter: Nearest,Nearest
+repeat: none
+back/armL
+  rotate: false
+  xy: 100, 70
+  size: 9, 10
+  orig: 55, 56
+  offset: 12, 18
+  index: -1
+back/armR
+  rotate: false
+  xy: 110, 70
+  size: 10, 10
+  orig: 55, 56
+  offset: 11, 18
+  index: -1
+back/body
+  rotate: true
+  xy: 81, 87
+  size: 19, 15
+  orig: 55, 56
+  offset: 18, 13
+  index: -1
+back/bodyB
+  rotate: false
+  xy: 97, 90
+  size: 17, 17
+  orig: 55, 56
+  offset: 19, 0
+  index: -1
+back/elbowL
+  rotate: false
+  xy: 34, 65
+  size: 18, 13
+  orig: 55, 56
+  offset: 3, 11
+  index: -1
+back/elbowR
+  rotate: false
+  xy: 34, 51
+  size: 18, 13
+  orig: 55, 56
+  offset: 3, 11
+  index: -1
+back/handL
+  rotate: true
+  xy: 79, 62
+  size: 7, 11
+  orig: 55, 56
+  offset: 12, 10
+  index: -1
+back/handR
+  rotate: true
+  xy: 79, 62
+  size: 7, 11
+  orig: 55, 56
+  offset: 12, 10
+  index: -1
+front/handL
+  rotate: true
+  xy: 79, 62
+  size: 7, 11
+  orig: 55, 56
+  offset: 12, 10
+  index: -1
+front/handR
+  rotate: true
+  xy: 79, 62
+  size: 7, 11
+  orig: 55, 56
+  offset: 12, 10
+  index: -1
+back/head
+  rotate: false
+  xy: 1, 70
+  size: 31, 28
+  orig: 55, 56
+  offset: 12, 23
+  index: -1
+front/armL
+  rotate: false
+  xy: 121, 64
+  size: 5, 7
+  orig: 55, 56
+  offset: 16, 21
+  index: -1
+front/armR
+  rotate: false
+  xy: 121, 64
+  size: 5, 7
+  orig: 55, 56
+  offset: 16, 21
+  index: -1
+front/body
+  rotate: false
+  xy: 1, 1
+  size: 19, 19
+  orig: 55, 56
+  offset: 18, 9
+  index: -1
+front/bodyB
+  rotate: false
+  xy: 78, 107
+  size: 17, 20
+  orig: 55, 56
+  offset: 19, 0
+  index: -1
+front/elbowL
+  rotate: false
+  xy: 53, 48
+  size: 11, 11
+  orig: 55, 56
+  offset: 9, 14
+  index: -1
+front/elbowLB
+  rotate: true
+  xy: 66, 64
+  size: 16, 12
+  orig: 55, 56
+  offset: 3, 10
+  index: -1
+front/elbowRB
+  rotate: true
+  xy: 66, 64
+  size: 16, 12
+  orig: 55, 56
+  offset: 3, 10
+  index: -1
+front/elbowR
+  rotate: false
+  xy: 79, 70
+  size: 11, 10
+  orig: 55, 56
+  offset: 9, 14
+  index: -1
+front/face/[base]attack
+  rotate: true
+  xy: 20, 48
+  size: 21, 13
+  orig: 55, 56
+  offset: 17, 26
+  index: -1
+front/face/[base]damaged
+  rotate: false
+  xy: 81, 81
+  size: 13, 5
+  orig: 55, 56
+  offset: 21, 30
+  index: -1
+front/face/[base]idle
+  rotate: true
+  xy: 115, 106
+  size: 21, 12
+  orig: 55, 56
+  offset: 17, 26
+  index: -1
+front/hat
+  rotate: false
+  xy: 1, 99
+  size: 31, 28
+  orig: 55, 56
+  offset: 12, 23
+  index: -1
+front/head
+  rotate: false
+  xy: 33, 79
+  size: 21, 20
+  orig: 55, 56
+  offset: 17, 26
+  index: -1
+side/armL
+  rotate: false
+  xy: 55, 79
+  size: 9, 20
+  orig: 56, 56
+  offset: 38, 8
+  index: -1
+side/armLB
+  rotate: true
+  xy: 97, 81
+  size: 8, 10
+  orig: 56, 56
+  offset: 42, 11
+  index: -1
+side/armR
+  rotate: true
+  xy: 65, 81
+  size: 19, 15
+  orig: 56, 56
+  offset: 11, 14
+  index: -1
+side/armRB
+  rotate: false
+  xy: 91, 60
+  size: 8, 8
+  orig: 56, 56
+  offset: 21, 15
+  index: -1
+side/body
+  rotate: true
+  xy: 1, 21
+  size: 23, 16
+  orig: 56, 56
+  offset: 23, 13
+  index: -1
+side/bodyB
+  rotate: false
+  xy: 1, 45
+  size: 18, 24
+  orig: 56, 56
+  offset: 23, 0
+  index: -1
+side/elbowL
+  rotate: true
+  xy: 108, 82
+  size: 7, 6
+  orig: 56, 56
+  offset: 40, 17
+  index: -1
+side/elbowR
+  rotate: true
+  xy: 121, 72
+  size: 8, 5
+  orig: 56, 56
+  offset: 23, 17
+  index: -1
+side/face/[base]attack
+  rotate: true
+  xy: 115, 87
+  size: 18, 12
+  orig: 56, 56
+  offset: 27, 27
+  index: -1
+side/face/[base]damaged
+  rotate: false
+  xy: 115, 81
+  size: 10, 5
+  orig: 56, 56
+  offset: 31, 31
+  index: -1
+side/face/[base]idle
+  rotate: true
+  xy: 53, 60
+  size: 18, 12
+  orig: 56, 56
+  offset: 27, 27
+  index: -1
+side/handL
+  rotate: false
+  xy: 91, 69
+  size: 8, 11
+  orig: 56, 56
+  offset: 43, 10
+  index: -1
+side/handL2
+  rotate: false
+  xy: 100, 59
+  size: 10, 10
+  orig: 56, 56
+  offset: 41, 10
+  index: -1
+side/handR
+  rotate: false
+  xy: 111, 59
+  size: 9, 10
+  orig: 56, 56
+  offset: 24, 10
+  index: -1
+side/hatB
+  rotate: false
+  xy: 63, 101
+  size: 14, 26
+  orig: 56, 56
+  offset: 33, 23
+  index: -1
+side/hatF
+  rotate: false
+  xy: 33, 100
+  size: 29, 27
+  orig: 56, 56
+  offset: 11, 23
+  index: -1
+side/head
+  rotate: false
+  xy: 96, 108
+  size: 18, 19
+  orig: 56, 56
+  offset: 24, 25
+  index: -1

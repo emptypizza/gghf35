@@ -13,13 +13,21 @@ class_name CharacterMesh
 # bind 포즈(T-pose)는 팔이 벌어져 더 크므로 런타임 AABB 자동측정 대신 이 실측값을 쓴다.
 # 발(footY)은 모든 모델에서 원점에 거의 붙어 있어(±0.7 native) 별도 보정이 필요 없다.
 
+# 깊이 미기록 blend 빌보드의 그리기 순서(Crossy Road식 레이어링): 값이 클수록 위에 그려진다.
+# 주인공은 통나무에 올라타므로 늘 통나무 위에, 발밑 그림자는 둘보다 아래에 그려진다.
+# 주인공을 실제 깊이로 가려야 하는 것(나무·마차·포탈·적 스프라이트)은 ALPHA_CUT_OPAQUE_PREPASS로
+# 깊이를 기록하므로, 이 우선순위가 아니라 깊이 테스트가 가림을 결정한다.
+const PRIORITY_PLAYER := 2
+const PRIORITY_LOG := 0
+const PRIORITY_SHADOW := -1
+
 const NATIVE_HEIGHT := {
 	"res://scripts/glbs/Warrior 01.glb": 48.2,
-	"res://scripts/glbs/Healer 01.glb": 48.4,
 	"res://scripts/glbs/Wizard 01.glb": 48.2,
-	"res://scripts/glbs/Crow.glb": 43.7,
+	"res://assets/Gatpa.glb": 44.04,
 	"res://scripts/glbs/Boogeyman 01.glb": 113.1,
 	"res://scripts/Test Ch.glb": 41.3,
+	"res://scripts/glbs/goblin.glb": 0.96,  # 절차 복셀(build_goblin_glb.gd), export 시 AABB 실측.
 }
 const FALLBACK_NATIVE_H := 45.0
 const DEFAULT_IDLE := ["Idle", "Idle01", "Idle02"]
@@ -33,11 +41,55 @@ static func set_sun_direction(direction: Vector3) -> void:
 	if direction.length_squared() > 0.0001:
 		sun_dir = direction.normalized()
 
+# glb PackedScene 캐시 + 스레드 프리로드(load() 메인 스레드 히칭 제거).
+# 큰 캐릭터 glb(영웅 87~94MB·Boogeyman 24MB)를 첫 탭/첫 스폰 때 동기 load하면 게임 도중 프레임이
+# 크게 튄다(Android 실기기 가시적 스톨). warm()이 씬 로드 때 백그라운드 스레드 로드를 걸어 두고,
+# build()가 완료본을 받아 instantiate만 한다. 모든 호출은 메인 스레드(_ready·HUD 시그널)에서만
+# 일어나므로 두 Dictionary는 별도 락이 필요 없다.
+static var _cache: Dictionary = {}       # glb_path -> PackedScene(로드 완료본)
+static var _requested: Dictionary = {}   # glb_path -> true(스레드 요청 발행됨)
+
+# 씬 로드 시 호출: paths의 glb를 백그라운드 스레드 로드로 예열한다.
+# 이미 캐시됐거나 요청 중이거나 디스크에 없는 경로는 건너뛴다(툴/헤드리스에서도 안전).
+static func warm(paths: Array) -> void:
+	for p in paths:
+		var path := String(p)
+		if path.is_empty() or _cache.has(path) or _requested.has(path):
+			continue
+		if not ResourceLoader.exists(path):
+			continue
+		if ResourceLoader.load_threaded_request(path) == OK:
+			_requested[path] = true
+
+# build()의 PackedScene 확보 순서:
+#   ① 캐시 히트 → 즉시 반환
+#   ② warm()이 스레드 요청을 걸어 뒀으면 결과 수령
+#        READY면 즉시, IN_PROGRESS면 여기서 완료까지 블록되지만 warm의 head start 덕에 보통 짧다
+#        (트레이드오프: 예열 직후 바로 쓰면 잠깐 대기할 수 있으나, 콜드 load() 풀 블록보다 짧다)
+#   ③ 요청이 없었거나(예열 안 한 툴/테스트) 스레드 로드 실패 → 동기 load 폴백(기존 경로 보존)
+# 어떤 경로로 얻었든 결과는 항상 캐시한다.
+static func _resolve_scene(glb_path: String) -> PackedScene:
+	if _cache.has(glb_path):
+		return _cache[glb_path]
+	if _requested.has(glb_path):
+		var status := ResourceLoader.load_threaded_get_status(glb_path)
+		if status == ResourceLoader.THREAD_LOAD_LOADED or status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			var res = ResourceLoader.load_threaded_get(glb_path)  # IN_PROGRESS면 완료까지 블록.
+			_requested.erase(glb_path)  # 요청 슬롯 소비됨 → 이후엔 캐시가 진실.
+			if res is PackedScene:
+				_cache[glb_path] = res
+				return res
+	var packed = load(glb_path)  # 폴백: 예열 안 됨/스레드 실패. 툴·테스트 경로 보존.
+	if packed is PackedScene:
+		_cache[glb_path] = packed
+		return packed
+	return null
+
 # 실패 시 {} 반환 → 호출부가 스프라이트/프리미티브로 폴백.
 static func build(glb_path: String, target_height: float, idle_names: Array = DEFAULT_IDLE) -> Dictionary:
 	if not ResourceLoader.exists(glb_path):
 		return {}
-	var packed = load(glb_path)
+	var packed := _resolve_scene(glb_path)
 	if packed == null:
 		return {}
 	var inst = packed.instantiate()
@@ -58,6 +110,8 @@ static func build(glb_path: String, target_height: float, idle_names: Array = DE
 # 밑면이 바닥(y=0)에 닿도록 position.y 자동 설정(호출부가 덮어쓸 수 있음).
 # 텍스처 없으면 null 반환 → 호출부가 프리미티브로 폴백.
 static func build_billboard(tex_path: String, world_size: float, fit: String = "height") -> Sprite3D:
+	if DisplayServer.get_name() == "headless":
+		return null
 	var tex := _load_billboard_texture(tex_path)
 	if tex == null:
 		return null
@@ -109,8 +163,10 @@ static func _blob_texture() -> Texture2D:
 # 호출부가 캐릭터의 루트(hop/scale 안 받는 노드)에 add_child 해야 그림자가 바닥에 머문다.
 static func make_blob_shadow(radius: float = 0.42) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	var q := PlaneMesh.new()      # PlaneMesh 기본 법선 +Y → 바닥에 평평.
-	q.size = Vector2(radius * 2.0, radius * 1.6)  # 살짝 타원(원근감).
+	if DisplayServer.get_name() == "headless":
+		return mi
+	var q := PlaneMesh.new()      # PlaneMesh 기본 법선 +Y → 바닥에 평평. size=(폭 X, 길이 Z).
+	q.size = Vector2(radius * 2.0, radius * 2.6)  # 태양 방향으로 길쭉하게(원근감 + 몸통 밑 가림 방지).
 	mi.mesh = q
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = _blob_texture()
@@ -119,7 +175,14 @@ static func make_blob_shadow(radius: float = 0.42) -> MeshInstance3D:
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED  # 바닥 데칼이라 깊이 미기록(z-fight 방지).
 	mi.material_override = m
-	mi.position.y = 0.03
+	# 실루엣 그림자(make_sprite_shadow)와 같은 태양 수평 방향으로 드리운다 → glb(Boogeyman 등)도
+	# 몸통 바로 밑에 숨지 않고 옆으로 그림자가 읽혀, 스프라이트 적과 그림자 연출이 일관된다.
+	var h := Vector3(sun_dir.x, 0.0, sun_dir.z)
+	if h.length_squared() < 0.0001:
+		h = Vector3(0.4, 0.0, -0.5)
+	h = h.normalized()
+	mi.rotation = Vector3(0.0, atan2(h.x, h.z), 0.0)  # 긴 축(local +Z)을 태양 수평 방향에 정렬(평면은 바닥 유지).
+	mi.position = h * (radius * 0.7) + Vector3(0.0, 0.03, 0.0)  # 발밑에서 태양 진행 방향으로 살짝 빼 가림 방지.
 	return mi
 
 # 실루엣 그림자: 캐릭터의 (빌보드)텍스처를 바닥에 눕혀 검게 투영한 평면 스프라이트.
@@ -132,7 +195,7 @@ static func make_blob_shadow(radius: float = 0.42) -> MeshInstance3D:
 # 호출부는 캐릭터 루트(hop/스쿼시를 안 받는 노드)에 add_child 해야 바닥에 머문다.
 # 시트 그림자는 반환된 Sprite3D.frame을 캐릭터 프레임과 함께 갱신한다.
 static func make_sprite_shadow(tex: Texture2D, world_size: float, fit: String = "height", hframes: int = 1, vframes: int = 1) -> Sprite3D:
-	if tex == null:
+	if tex == null or DisplayServer.get_name() == "headless":
 		return null
 	var hf := maxi(hframes, 1)
 	var vf := maxi(vframes, 1)
@@ -144,7 +207,7 @@ static func make_sprite_shadow(tex: Texture2D, world_size: float, fit: String = 
 	s.transparent = true
 	s.modulate = Color(0.0, 0.0, 0.0, 0.55)  # 반투명 검정 → 텍스처 알파 모양만 남는다(또렷한 실루엣).
 	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
-	s.render_priority = -1  # 타일 위·캐릭터 아래(투명 정렬 안정화).
+	s.render_priority = PRIORITY_SHADOW  # 타일 위·캐릭터 아래(투명 정렬 안정화).
 	var frame_h := float(tex.get_height()) / float(vf)
 	var frame_w := float(tex.get_width()) / float(hf)
 	var denom := frame_h if fit == "height" else frame_w

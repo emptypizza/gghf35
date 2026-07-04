@@ -5,6 +5,7 @@ var _state := State.PLAYING
 
 var _grail: Grail
 var _player: Player
+var _move_guide: MoveGuide  # 발밑 이동 가이드 reticle(플레이어 자식 아님) — 재시작 시 직접 해제해야 누수 안 남.
 var _enemies: Array[Enemy] = []
 # 호위 NPC: 영웅 인덱스 → 마차에 붙은 동행 pivot. 시작 시 비어 있고, HUD 영웅 카드로 소환/해제한다.
 var _escorts: Dictionary = {}
@@ -15,6 +16,17 @@ var _best: int = 0
 var _enemy_spawner := EnemySpawner.new()
 var _hud: Hud
 var _camera: Camera3D
+
+# 물 익사 점진 피해 + 땅으로 넉백: 플레이어가 물에 잠겨 있는 동안 호위(Grail) HP를 초당 조금씩 깎고
+# (좌상단 HP 바가 부드럽게 줄어든다), 짧게 잠기면 곧바로 "물에 들어오기 직전 밟고 있던 땅"으로
+# 넉백(첨벙 모션)시켜 되돌린다 → 빠진 자리에서 앞이 아니라 왔던 땅으로 튕겨 나간다.
+const WATER_DROWN_DPS := 1.0          # 잠겨 있는 동안 초당 깎이는 HP(약 1초당 1칸)
+const WATER_RESCUE_DELAY := 0.5       # 이만큼 잠기면(짧게 피해 입고) 직전 땅으로 넉백
+const WATER_SPLASH_INTERVAL := 0.45   # 첨벙 연출/사운드 주기(매 프레임 스팸 방지)
+var _drown_timer: float = 0.0
+var _splash_fx_timer: float = 0.0
+var _drowning_frame: bool = false     # 이번 프레임에 익사 판정이 났는지(아니면 타이머 리셋)
+var _player_last_safe: Vector2i = Vector2i.ZERO  # 물에 빠지기 직전 마지막으로 밟고 있던 안전 셀(땅·다리)
 
 # FX용 캐시 리소스(끊김 완화): 적 처치/익사 이펙트가 매번 Mesh/Material을 새로 만들면
 # 전투가 격해질 때 할당·셰이더 변형 컴파일이 몰려 프레임이 튄다. 1회 만들어 재사용한다.
@@ -36,13 +48,31 @@ func _ready() -> void:
 
 	_hud = Hud.new()
 	add_child(_hud)
-	_hud.hop_requested.connect(func(dir: Vector2i) -> void: _player.try_hop(dir.x, dir.y))
+	_hud.hop_requested.connect(func(dir: Vector2i) -> void:
+		if _state != State.PLAYING:
+			return  # ignore taps once the game is over (keyboard hops stop via _freeze_actors)
+		_player.try_hop(dir.x, dir.y))
 	_hud.retry_pressed.connect(_restart)
 	_hud.menu_pressed.connect(func() -> void: get_tree().change_scene_to_file("res://StageSelect.tscn"))
 	_hud.hero_selected.connect(_on_hero_selected)
 	_hud.hero_summon_toggled.connect(_toggle_escort)
 
 	_spawn_actors()
+	_warm_character_meshes()
+
+# 큰 캐릭터 glb를 백그라운드 스레드 로드로 예열한다 → 첫 영웅 카드 탭(호위 소환)·첫 강한 적 스폰
+# 때의 메인 스레드 load() 히칭 제거(Android 실기기 가시적 스톨). 영웅 glb는 호위·플레이어 폴백이
+# 공유하고, Boogeyman은 강한 적·재활용 잡몹이 쓴다. warm()이 없는 경로는 알아서 건너뛰므로
+# 헤드리스/툴 체크아웃에서도 안전하다. (플레이어는 보통 빌보드라 glb를 안 쓰지만, glb 폴백을
+# 타더라도 _spawn_actors가 먼저 load하며 캐시를 채우므로 여기서 중복 로드하지 않는다.)
+func _warm_character_meshes() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var warm_paths: Array = []
+	for hero in HeroRoster.all():
+		warm_paths.append(hero.glb)
+	warm_paths.append(Enemy.ENEMY_STRONG_GLB)
+	CharacterMesh.warm(warm_paths)
 
 func _spawn_actors() -> void:
 	_grail = Grail.new()
@@ -53,11 +83,14 @@ func _spawn_actors() -> void:
 
 	_player = Player.new()
 	add_child(_player)
+	_player_last_safe = Vector2i(_player.cx, _player.cz)  # 시작 셀(땅)을 직전 안전 셀로 초기화
 
 	# 발밑 이동 가이드 reticle(시각 전용, 플레이어를 따라간다).
-	var guide := MoveGuide.new()
-	add_child(guide)
-	guide.attach(_player)
+	# 멤버로 추적한다 — 플레이어 자식이 아니라 GameManager 자식이므로 _restart에서 직접 해제하지 않으면
+	# 재시도마다 freed player를 가리키는 스테일 reticle(자식 4개)이 쌓인다.
+	_move_guide = MoveGuide.new()
+	add_child(_move_guide)
+	_move_guide.attach(_player)
 
 	# 시작할 때 마차 주변 호위는 아무도 없다. 플레이어가 HUD 영웅 카드를 눌러 직접 소환한다.
 	_escorts.clear()
@@ -71,9 +104,13 @@ const ESCORT_SLOTS := {
 	1: Vector3(1.15, 0.0, -0.25),
 	2: Vector3(0.0, 0.0, -1.35),
 }
+# 호위(수행원) 기본 HP. 몬스터와 부딪힐 때마다 1씩 깎이고 0이 되면 전사한다(3번 부딪히면 사망).
+const ESCORT_HP := 3
 
 # 영웅 카드 탭 → 그 영웅의 호위 NPC 소환/해제 토글. 이미 있으면 거두고, 없으면 불러낸다.
 func _toggle_escort(index: int) -> void:
+	if _state != State.PLAYING:
+		return  # no summon/dismiss (or its SFX/FX) on a finished game
 	if _escorts.has(index) and is_instance_valid(_escorts[index]):
 		_dismiss_escort(index)
 	else:
@@ -81,7 +118,8 @@ func _toggle_escort(index: int) -> void:
 	if is_instance_valid(_hud):
 		_hud.set_summoned(_summoned_set())
 
-# 영웅 index의 호위 NPC를 마차 옆 슬롯에 불러낸다(코스메틱 동행). 솟아오르는 소환 연출 포함.
+# 영웅 index의 호위 NPC를 마차 옆 슬롯에 불러낸다(전투 동행: 몬스터와 부딪히면 서로 1뎀).
+# 솟아오르는 소환 연출 포함. HP는 pivot meta "hp"(=ESCORT_HP)로 들고 다닌다.
 func _summon_escort(index: int) -> void:
 	if not is_instance_valid(_grail):
 		return
@@ -95,6 +133,7 @@ func _summon_escort(index: int) -> void:
 	var slot: Vector3 = ESCORT_SLOTS.get(index, Vector3(0.0, 0.0, -1.35))
 	pivot.position = slot
 	pivot.rotation.y = PI  # 전진(+z)을 바라보게
+	pivot.set_meta("hp", ESCORT_HP)  # 전투 HP(부딪힐 때마다 -1, 재소환 시 다시 가득).
 	if built.get("anim") != null:
 		CharacterMesh.play_loop(built["anim"], ["Walk01", "Idle01", "Idle"])
 	pivot.add_child(CharacterMesh.make_blob_shadow(0.36))  # 동행 접지 그림자
@@ -117,7 +156,7 @@ func _dismiss_escort(index: int) -> void:
 	_escorts.erase(index)
 	if not is_instance_valid(pivot):
 		return
-	AudioManager.sfx("button")
+	AudioManager.sfx("swipe")  # 거둠 전용 whoosh(탭 람다의 "button"과 중복 제거 + 소환 "power_up"과 대칭)
 	var tw := create_tween()
 	tw.tween_property(pivot, "scale", Vector3.ZERO, 0.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.tween_callback(pivot.queue_free)
@@ -176,8 +215,12 @@ func _on_hero_selected(index: int) -> void:
 	_hud.refresh_hero_cards()
 
 func _apply_stage_config() -> void:
-	# 선택된 스테이지의 난이도를 스폰 파라미터에 반영(보드는 동일, 적 압박만 달라진다).
-	_enemy_spawner.configure(StageState.config())
+	# 선택된 스테이지의 난이도를 스폰 파라미터에 반영하고, 파괴된 다리를 레인 지형에 주입.
+	# (보드 타일·익사 판정·지상 적 우회가 모두 LaneConfig.broken_bridge_rows를 읽는다 —
+	#  _build_board()보다 먼저 실행되어야 한다.)
+	var cfg := StageState.config()
+	_enemy_spawner.configure(cfg)
+	LaneConfig.broken_bridge_rows = cfg.get("broken_bridges", [])
 
 func _build_environment() -> void:
 	# 부드러운 오후 햇살: 직사광은 살짝 누그러뜨리고, 그림자/접지 음영(SSAO)으로 형태를 잡는다.
@@ -189,7 +232,7 @@ func _build_environment() -> void:
 	var sky_mat := ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color = Color(0.30, 0.56, 0.86)
 	sky_mat.sky_horizon_color = Color(0.74, 0.84, 0.92)
-	sky_mat.ground_horizon_color = Color(0.68, 0.78, 0.70)
+	sky_mat.ground_horizon_color = Color(0.80, 0.82, 0.74)  # 지평선을 살짝 따뜻하게(목업의 오후 톤).
 	sky_mat.ground_bottom_color = Color(0.44, 0.60, 0.42)
 	sky_mat.energy_multiplier = 0.85  # 하늘 자체 밝기↓ → 화면이 덜 쨍하게.
 	sky.sky_material = sky_mat
@@ -199,11 +242,11 @@ func _build_environment() -> void:
 	env.ambient_light_energy = 1.05  # 그늘면은 살리되 과하게 들어올리지 않는다.
 	# 톤맵/색보정: 채도·노출·밝기를 자연스러운 수준으로 낮춤(쨍한 느낌 제거).
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.95
+	env.tonemap_exposure = 0.92  # 노출 소폭↓ → 색이 더 깊게 앉는다(목업의 채도감).
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.0
 	env.adjustment_contrast = 1.05
-	env.adjustment_saturation = 1.06
+	env.adjustment_saturation = 1.14  # 채도↑(≤1.15로 흰 reticle·파란 강 구분 유지).
 	# 블룸: 발광체(성배·포탈·FX)만 은은히 번지게. 일반 밝은 면은 더 이상 안 탄다.
 	env.glow_enabled = true
 	env.glow_intensity = 0.28
@@ -229,8 +272,8 @@ func _build_environment() -> void:
 	var sun := DirectionalLight3D.new()
 	# 모바일에선 그림자 맵 렌더 자체를 끈다(gl_compat은 directional 그림자를 안 그리므로 순수 낭비).
 	sun.shadow_enabled = heavy_fx_ok
-	sun.light_energy = 1.0
-	sun.light_color = Color(1.0, 0.96, 0.86)
+	sun.light_energy = 0.95
+	sun.light_color = Color(1.0, 0.92, 0.78)  # 오후 햇살을 더 따뜻하게(목업의 금빛 톤).
 	sun.shadow_opacity = 0.8  # 앰비언트를 낮췄으므로 그림자가 또렷하게 떨어진다.
 	sun.shadow_blur = 1.5     # 가장자리는 부드럽게(한낮 직사광의 딱딱함 제거).
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -245,7 +288,7 @@ func _build_environment() -> void:
 	# 채움광(반대편, 그림자 없음, 약간 차가운 하늘색) — 캐릭터/동료 glb의 그늘면을 살려준다.
 	var fill := DirectionalLight3D.new()
 	fill.shadow_enabled = false
-	fill.light_energy = 0.34  # 채움도 약간↓ → 음영 대비가 살아난다.
+	fill.light_energy = 0.30  # 채움을 조금 더 낮춰 따뜻한 태양 쪽으로 무게중심을 옮긴다.
 	fill.light_color = Color(0.80, 0.88, 1.0)
 	fill.rotation_degrees = Vector3(-32, 142, 0)
 	add_child(fill)
@@ -299,13 +342,26 @@ func _process(delta: float) -> void:
 		return
 
 	CameraRig.update(_camera, _grail, _player, delta)
+	_drowning_frame = false
 	WaterResolver.update(_player, _logs, delta, _drown_player)
+	if _state != State.PLAYING:
+		return  # a mid-frame drown loss froze actors; skip the spawn/combat tick this frame
+	if not _drowning_frame:
+		_drown_timer = 0.0          # 물 밖으로 나오면 잠김 타이머·첨벙 주기 리셋
+		_splash_fx_timer = 0.0
+	# 물에 빠지기 직전 마지막으로 밟고 있던 안전 셀(땅·다리)을 기억 → 익사 시 그 칸으로 넉백.
+	# 익사 칸(다리 밖 강물)에 있는 동안엔 갱신하지 않아 "물 들어오기 전 땅"이 보존된다.
+	if not LaneConfig.is_drown_cell(_player.cx, _player.cz):
+		_player_last_safe = Vector2i(_player.cx, _player.cz)
 	_update_progress_hud()
 
 	var spawned := _enemy_spawner.tick(delta, self, _grail, _enemies.size())
 	if spawned != null:
 		_enemies.append(spawned)
 	CombatResolver.resolve(_enemies, _player, _grail, _on_enemy_killed, _on_grail_damaged)
+	if _state != State.PLAYING:
+		return  # the grail may have died to a hit this frame; don't resolve escorts on a finished game
+	CombatResolver.resolve_escorts(_enemies, _escorts, _on_enemy_killed, _on_escort_hit)
 
 # FX 메시/머티리얼을 1회 만들어 캐시(전투 중 할당·셰이더 컴파일 스파이크 제거).
 func _build_fx_resources() -> void:
@@ -382,6 +438,28 @@ func _on_enemy_killed(pos: Vector3) -> void:
 func _on_grail_damaged() -> void:
 	AudioManager.sfx("hit")
 
+# 호위가 몬스터와 부딪혀 1뎀 입었을 때(CombatResolver.resolve_escorts 콜백). hp<=0이면 전사 처리.
+func _on_escort_hit(index: int, hp: int) -> void:
+	if not _escorts.has(index):
+		return
+	var pivot = _escorts[index]
+	if hp <= 0:
+		# 전사: 폭발 연출 + 제거 + HUD 카드 하이라이트 해제(다시 소환 가능).
+		_escorts.erase(index)
+		if is_instance_valid(pivot):
+			_spawn_death_fx(pivot.global_position)
+			pivot.queue_free()
+		AudioManager.sfx("hit")
+		if is_instance_valid(_hud):
+			_hud.set_summoned(_summoned_set())
+		return
+	# 생존: 피격 손맛(스쿼시 + 소리).
+	AudioManager.sfx("hit", 0.06)
+	if is_instance_valid(pivot):
+		var t := create_tween()
+		t.tween_property(pivot, "scale", Vector3(1.25, 0.75, 1.25), 0.06)
+		t.tween_property(pivot, "scale", Vector3.ONE, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
 func _update_progress_hud() -> void:
 	# 스코어 = 성배마차가 전진한 행 수. BEST는 세션 최고.
 	var score := _grail.get_cz()
@@ -389,11 +467,23 @@ func _update_progress_hud() -> void:
 		_best = score
 	_hud.set_score(score, _best)
 
-func _drown_player(cz: int) -> void:
-	_spawn_splash_fx(_player.global_position)
-	AudioManager.sfx("splash")
-	var safe := WaterResolver.safe_row_below(cz)
-	_player.splash_reset(_player.cx, safe)
+func _drown_player(_cz: int, delta: float) -> void:
+	# 물에 잠겨 있는 동안: 좌상단 호위(Grail) HP를 조금씩 부드럽게 깎는다.
+	_drowning_frame = true
+	_drown_timer += delta
+	_grail.drain(WATER_DROWN_DPS * delta)
+	# 첨벙 연출/사운드는 주기적으로만(첫 잠김 프레임엔 즉시).
+	_splash_fx_timer -= delta
+	if _splash_fx_timer <= 0.0:
+		_spawn_splash_fx(_player.global_position)
+		AudioManager.sfx("splash")
+		_splash_fx_timer = WATER_SPLASH_INTERVAL
+	# 짧게 피해를 입은 뒤, 물에 들어오기 직전 밟고 있던 땅으로 넉백(첨벙 모션)시킨다.
+	# _player_last_safe 는 익사 칸 진입 직전의 안전 셀이라, 빠진 자리에서 왔던 땅으로 튕겨 나간다.
+	if _drown_timer >= WATER_RESCUE_DELAY:
+		_player.splash_reset(_player_last_safe.x, _player_last_safe.y)
+		_drown_timer = 0.0
+		_splash_fx_timer = 0.0
 
 func _spawn_splash_fx(pos: Vector3) -> void:
 	# 익사 첨벙: 파란 물방울이 위로 튀었다 떨어진다.
@@ -466,6 +556,8 @@ func _restart() -> void:
 		_grail.queue_free()
 	if is_instance_valid(_player):
 		_player.queue_free()
+	if is_instance_valid(_move_guide):
+		_move_guide.queue_free()  # 스테일 reticle 누수 방지 — _spawn_actors가 새 것으로 재생성한다.
 
 	_state = State.PLAYING
 	_enemy_spawner.reset()

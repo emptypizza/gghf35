@@ -10,14 +10,14 @@ func _ready() -> void:
 	MenuUI.gradient_bg(self, Color(0.20, 0.34, 0.46), Color(0.52, 0.68, 0.52))
 
 	# 게임명(2단) + 부제.
-	var title := MenuUI.label("길건너 용사들", 132, Color(1, 0.95, 0.66))
+	var title := MenuUI.label("길건너용사들", 132, Color(1, 0.95, 0.66))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	title.offset_top = 430
 	title.offset_bottom = 620
 	add_child(title)
 
-	var subtitle := MenuUI.label("GRAIL  ESCORT", 56, Color(0.92, 0.96, 1.0, 0.92))
+	var subtitle := MenuUI.label("메그러스스토리", 56, Color(0.92, 0.96, 1.0, 0.92))
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	subtitle.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	subtitle.offset_top = 640
@@ -55,7 +55,9 @@ func _ready() -> void:
 	_sound_btn.pressed.connect(_toggle_sound)
 
 func _sound_glyph() -> String:
-	return "BGM OFF" if AudioManager.is_muted() else "BGM ON"
+	# 토글은 실제로 SFX 뮤트만 제어한다(AudioManager.play_bgm은 no-op이라 BGM 채널이 없음).
+	# 존재하지 않는 "BGM"이 아니라 실제로 켜고 끄는 대상("SOUND")을 표기한다.
+	return "SOUND OFF" if AudioManager.is_muted() else "SOUND ON"
 
 func _toggle_sound() -> void:
 	AudioManager.toggle_muted()

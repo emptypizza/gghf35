@@ -3,8 +3,8 @@ class_name GameConfig
 const DESIGN_WIDTH := 1080
 const DESIGN_HEIGHT := 1920
 
-const CAMERA_OFFSET := Vector3(0, 12, -8.5)
-const CAMERA_LOOK_AHEAD := 8.5
+const CAMERA_OFFSET := Vector3(0, 10.5, -10.5)
+const CAMERA_LOOK_AHEAD := 10.5
 const CAMERA_ORTHO_SIZE := 11.0
 const CAMERA_LERP_RATE := 5.0
 
@@ -51,12 +51,19 @@ static func safe_margins() -> Dictionary:
 	var safe := DisplayServer.get_display_safe_area()
 	if safe.size.x <= 0 or safe.size.y <= 0:
 		return margins
+	# get_display_safe_area()는 스크린(디스플레이) 절대좌표를 돌려준다. 창이 원점이 아닌 모니터
+	# (멀티모니터: 예 x=3840)에 떠 있으면 safe.position이 "창 기준 인셋"이 아니라 스크린 오프셋이라,
+	# 그대로 쓰면 좌/상 여백이 폭주해 좌상단 패널(HP 바 등)이 화면 밖으로 밀려난다.
+	# → 창 위치를 빼서 창 기준 인셋으로 환산하고 음수는 0으로 클램프한다(모바일 노치/헤드리스엔 영향 없음).
+	var win_pos := DisplayServer.window_get_position()
 	var sx := float(DESIGN_WIDTH) / float(window_size.x)
 	var sy := float(DESIGN_HEIGHT) / float(window_size.y)
-	var safe_right := window_size.x - (safe.position.x + safe.size.x)
-	var safe_bottom := window_size.y - (safe.position.y + safe.size.y)
-	margins["left"] = maxf(HUD_MARGIN_X, float(safe.position.x) * sx + HUD_SAFE_EXTRA)
-	margins["right"] = maxf(HUD_MARGIN_X, float(safe_right) * sx + HUD_SAFE_EXTRA)
-	margins["top"] = maxf(HUD_MARGIN_TOP, float(safe.position.y) * sy + HUD_SAFE_EXTRA)
-	margins["bottom"] = maxf(HUD_MARGIN_BOTTOM, float(safe_bottom) * sy + HUD_SAFE_EXTRA)
+	var inset_left := maxf(0.0, float(safe.position.x - win_pos.x))
+	var inset_top := maxf(0.0, float(safe.position.y - win_pos.y))
+	var inset_right := maxf(0.0, float((win_pos.x + window_size.x) - (safe.position.x + safe.size.x)))
+	var inset_bottom := maxf(0.0, float((win_pos.y + window_size.y) - (safe.position.y + safe.size.y)))
+	margins["left"] = maxf(HUD_MARGIN_X, inset_left * sx + HUD_SAFE_EXTRA)
+	margins["right"] = maxf(HUD_MARGIN_X, inset_right * sx + HUD_SAFE_EXTRA)
+	margins["top"] = maxf(HUD_MARGIN_TOP, inset_top * sy + HUD_SAFE_EXTRA)
+	margins["bottom"] = maxf(HUD_MARGIN_BOTTOM, inset_bottom * sy + HUD_SAFE_EXTRA)
 	return margins

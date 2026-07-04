@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1900" viewBox="0 0 1440 1900" role="img" aria-labelledby="title desc">
+  <title id="title">레벨 디자인 v1 구현 완료 인포그래픽</title>
+  <desc id="desc">레벨 데이터 튜닝, design-site 반영, 자동 검증 결과와 남은 수동 플레이테스트 리스크를 요약한 인포그래픽.</desc>
+  <defs>
+    <linearGradient id="hero" x1="80" y1="60" x2="1360" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#183a4a"/>
+      <stop offset="0.55" stop-color="#245b63"/>
+      <stop offset="1" stop-color="#3b6b52"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f36f45"/>
+      <stop offset="1" stop-color="#f2b94b"/>
+    </linearGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#e2e7e2" stroke-width="1"/>
+    </pattern>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#12202a" flood-opacity="0.13"/>
+    </filter>
+    <style>
+      .bg{fill:#f7f8f3}
+      .grid{fill:url(#grid);opacity:.55}
+      .hero-title{font:800 64px/1.15 "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#fff;letter-spacing:0}
+      .hero-sub{font:500 25px/1.4 "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#d8efe7;letter-spacing:0}
+      .pill{fill:#ffffff;opacity:.16}
+      .pill-text{font:700 18px "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#fff;letter-spacing:0}
+      .card{fill:#fff;stroke:#dfe6df;stroke-width:1.5;rx:22;filter:url(#shadow)}
+      .small-card{fill:#fff;stroke:#dfe6df;stroke-width:1.5;rx:18;filter:url(#shadow)}
+      .section-title{font:800 32px "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#17222a;letter-spacing:0}
+      .metric-num{font:900 56px "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#17222a;letter-spacing:0}
+      .metric-label{font:700 20px "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#54636d;letter-spacing:0}
+      .body{font:500 24px "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#23313a;letter-spacing:0}
+      .body-strong{font:800 24px "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#17222a;letter-spacing:0}
+      .muted{font:500 20px "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#64727a;letter-spacing:0}
+      .tiny{font:700 16px "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#69767d;letter-spacing:0}
+      .file{font:700 21px "SF Mono","Menlo","Consolas",monospace;fill:#16252f;letter-spacing:0}
+      .code{font:700 18px "SF Mono","Menlo","Consolas",monospace;fill:#41505a;letter-spacing:0}
+      .badge{fill:#e7f2ee;stroke:#b9d9cd;stroke-width:1;rx:12}
+      .badge-warn{fill:#fff0dc;stroke:#f2bf71;stroke-width:1;rx:12}
+      .badge-text{font:800 17px "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#265044;letter-spacing:0}
+      .badge-warn-text{font:800 17px "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#7b4a13;letter-spacing:0}
+      .axis{stroke:#9aa9a4;stroke-width:2}
+      .curve{fill:none;stroke:#225b63;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+      .dot{fill:#fff;stroke:#225b63;stroke-width:4}
+      .level-label{font:800 17px "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#27333a;letter-spacing:0}
+      .level-name{font:500 15px "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#66737a;letter-spacing:0}
+      .footer{font:700 21px "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:#fff;letter-spacing:0}
+    </style>
+  </defs>
+
+  <rect class="bg" width="1440" height="1900"/>
+  <rect class="grid" width="1440" height="1900"/>
+
+  <rect x="80" y="60" width="1280" height="260" rx="30" fill="url(#hero)" filter="url(#shadow)"/>
+  <path d="M1060 72h240M1140 100h166M1088 128h242M1124 156h128M1030 184h250" stroke="#ffffff" stroke-opacity=".18" stroke-width="8" stroke-linecap="round"/>
+  <text class="hero-title" x="126" y="142">레벨 디자인 v1 구현 완료</text>
+  <text class="hero-sub" x="128" y="194">Godot Grail Escort · 학습형 아케이드 · 스키마 확장 없이 10스테이지 튜닝</text>
+  <rect class="pill" x="126" y="232" width="228" height="46" rx="23"/>
+  <text class="pill-text" x="154" y="262">levels.json 단일 진실</text>
+  <rect class="pill" x="374" y="232" width="204" height="46" rx="23"/>
+  <text class="pill-text" x="402" y="262">레벨 1 pinned 유지</text>
+  <rect class="pill" x="598" y="232" width="178" height="46" rx="23"/>
+  <text class="pill-text" x="626" y="262">2026-07-04</text>
+
+  <rect class="small-card" x="80" y="360" width="295" height="160"/>
+  <text class="metric-num" x="126" y="432">0</text>
+  <text class="metric-label" x="126" y="472">schema errors</text>
+  <circle cx="320" cy="420" r="28" fill="#dff2e8"/>
+  <path d="M305 419l10 11 22-27" fill="none" stroke="#26835b" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect class="small-card" x="405" y="360" width="295" height="160"/>
+  <text class="metric-num" x="451" y="432">0</text>
+  <text class="metric-label" x="451" y="472">difficulty warnings</text>
+  <circle cx="645" cy="420" r="28" fill="#dff2e8"/>
+  <path d="M630 419l10 11 22-27" fill="none" stroke="#26835b" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect class="small-card" x="730" y="360" width="295" height="160"/>
+  <text class="metric-num" x="776" y="432">PASS</text>
+  <text class="metric-label" x="776" y="472">Godot selftest</text>
+  <circle cx="970" cy="420" r="28" fill="#dff2e8"/>
+  <path d="M955 419l10 11 22-27" fill="none" stroke="#26835b" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect class="small-card" x="1055" y="360" width="305" height="160"/>
+  <text class="metric-num" x="1101" y="432">2/2</text>
+  <text class="metric-label" x="1101" y="472">headless smoke</text>
+  <circle cx="1304" cy="420" r="28" fill="#dff2e8"/>
+  <path d="M1289 419l10 11 22-27" fill="none" stroke="#26835b" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect class="card" x="80" y="570" width="615" height="335"/>
+  <text class="section-title" x="126" y="632">변경 파일</text>
+  <rect class="badge" x="526" y="598" width="116" height="38"/>
+  <text class="badge-text" x="552" y="623">구현 완료</text>
+  <circle cx="128" cy="682" r="8" fill="#225b63"/>
+  <text class="file" x="154" y="690">Game/levels/levels.json</text>
+  <text class="muted" x="154" y="724">1~10 레벨 수치 튜닝 · 레벨 1 pinned 값 유지</text>
+  <circle cx="128" cy="766" r="8" fill="#225b63"/>
+  <text class="file" x="154" y="774">tools/design-site/levels.html</text>
+  <text class="muted" x="154" y="808">에디터 내장 fallback 데이터까지 v1과 동기화</text>
+  <circle cx="128" cy="850" r="8" fill="#225b63"/>
+  <text class="file" x="154" y="858">260704-level-design-v1/plan.md</text>
+  <text class="muted" x="154" y="892">레벨별 역할, 튜닝 원칙, 검수 기준 문서화</text>
+
+  <rect class="card" x="745" y="570" width="615" height="335"/>
+  <text class="section-title" x="791" y="632">검증 결과</text>
+  <rect class="badge" x="1182" y="598" width="126" height="38"/>
+  <text class="badge-text" x="1208" y="623">자동 검증</text>
+  <text class="body-strong" x="792" y="690">design-site 빌드</text>
+  <text class="body" x="1025" y="690">정상 완료</text>
+  <text class="body-strong" x="792" y="744">레벨 에디터 기준</text>
+  <text class="body" x="1025" y="744">schema 0 · warning 0</text>
+  <text class="body-strong" x="792" y="798">Godot selftest</text>
+  <text class="body" x="1025" y="798">[selftest] ALL PASS</text>
+  <text class="body-strong" x="792" y="852">Main / Title smoke</text>
+  <text class="body" x="1025" y="852">오류 출력 없이 종료</text>
+
+  <rect class="card" x="80" y="955" width="1280" height="500"/>
+  <text class="section-title" x="126" y="1018">레벨 난이도 곡선</text>
+  <text class="muted" x="126" y="1055">에디터 휴리스틱 점수 기준 · 새 규칙 도입 → 압박 상승 → 조합</text>
+  <line class="axis" x1="145" y1="1342" x2="1290" y2="1342"/>
+  <line class="axis" x1="145" y1="1115" x2="145" y2="1342"/>
+  <text class="tiny" x="112" y="1123">70</text>
+  <text class="tiny" x="112" y="1235">35</text>
+  <text class="tiny" x="122" y="1350">0</text>
+
+  <polyline class="curve" points="197,1248 314,1245 431,1229 548,1226 665,1204 782,1197 899,1184 1016,1174 1133,1155 1250,1139"/>
+  <rect x="174" y="1248" width="46" height="94" rx="10" fill="url(#bar)"/>
+  <rect x="291" y="1245" width="46" height="97" rx="10" fill="url(#bar)"/>
+  <rect x="408" y="1229" width="46" height="113" rx="10" fill="url(#bar)"/>
+  <rect x="525" y="1226" width="46" height="116" rx="10" fill="url(#bar)"/>
+  <rect x="642" y="1204" width="46" height="138" rx="10" fill="url(#bar)"/>
+  <rect x="759" y="1197" width="46" height="145" rx="10" fill="url(#bar)"/>
+  <rect x="876" y="1184" width="46" height="158" rx="10" fill="url(#bar)"/>
+  <rect x="993" y="1174" width="46" height="168" rx="10" fill="url(#bar)"/>
+  <rect x="1110" y="1155" width="46" height="187" rx="10" fill="url(#bar)"/>
+  <rect x="1227" y="1139" width="46" height="203" rx="10" fill="url(#bar)"/>
+
+  <circle class="dot" cx="197" cy="1248" r="8"/>
+  <circle class="dot" cx="314" cy="1245" r="8"/>
+  <circle class="dot" cx="431" cy="1229" r="8"/>
+  <circle class="dot" cx="548" cy="1226" r="8"/>
+  <circle class="dot" cx="665" cy="1204" r="8"/>
+  <circle class="dot" cx="782" cy="1197" r="8"/>
+  <circle class="dot" cx="899" cy="1184" r="8"/>
+  <circle class="dot" cx="1016" cy="1174" r="8"/>
+  <circle class="dot" cx="1133" cy="1155" r="8"/>
+  <circle class="dot" cx="1250" cy="1139" r="8"/>
+
+  <text class="level-label" x="186" y="1378">01</text>
+  <text class="level-name" x="164" y="1403">평원의 길</text>
+  <text class="tiny" x="188" y="1228">29</text>
+  <text class="level-label" x="303" y="1378">02</text>
+  <text class="level-name" x="281" y="1403">협곡 추격</text>
+  <text class="tiny" x="305" y="1225">30</text>
+  <text class="level-label" x="420" y="1378">03</text>
+  <text class="level-name" x="398" y="1403">마룡 행렬</text>
+  <text class="tiny" x="422" y="1209">35</text>
+  <text class="level-label" x="537" y="1378">04</text>
+  <text class="level-name" x="515" y="1403">안개 여울</text>
+  <text class="tiny" x="539" y="1206">36</text>
+  <text class="level-label" x="654" y="1378">05</text>
+  <text class="level-name" x="632" y="1403">무너진 관문</text>
+  <text class="tiny" x="656" y="1184">43</text>
+  <text class="level-label" x="771" y="1378">06</text>
+  <text class="level-name" x="749" y="1403">밤의 습격</text>
+  <text class="tiny" x="773" y="1177">45</text>
+  <text class="level-label" x="888" y="1378">07</text>
+  <text class="level-name" x="866" y="1403">쌍강 시련</text>
+  <text class="tiny" x="890" y="1164">49</text>
+  <text class="level-label" x="1005" y="1378">08</text>
+  <text class="level-name" x="983" y="1403">폭풍 전야</text>
+  <text class="tiny" x="1007" y="1154">52</text>
+  <text class="level-label" x="1122" y="1378">09</text>
+  <text class="level-name" x="1100" y="1403">마룡 둥지</text>
+  <text class="tiny" x="1124" y="1135">58</text>
+  <text class="level-label" x="1239" y="1378">10</text>
+  <text class="level-name" x="1217" y="1403">최후 다리</text>
+  <text class="tiny" x="1241" y="1119">63</text>
+
+  <rect class="card" x="80" y="1510" width="615" height="225"/>
+  <text class="section-title" x="126" y="1572">데이터 원칙</text>
+  <text class="body" x="126" y="1628">스키마 확장 없음</text>
+  <text class="body" x="126" y="1678">river_bands · 보상 · 몹 가중치는 다음 단계</text>
+  <text class="body" x="126" y="1728">실제 수치는 levels.json만 단일 진실로 유지</text>
+
+  <rect class="card" x="745" y="1510" width="615" height="225"/>
+  <text class="section-title" x="791" y="1572">남은 리스크</text>
+  <rect class="badge-warn" x="1182" y="1538" width="126" height="38"/>
+  <text class="badge-warn-text" x="1207" y="1563">수동 검수</text>
+  <text class="body" x="791" y="1628">각 레벨 3회 이상 플레이는 아직 미실행</text>
+  <text class="body" x="791" y="1678">8~10 실패가 자연스러운지 실기 확인 필요</text>
+  <text class="body" x="791" y="1728">경로 막힘이나 불가피한 스폰 여부를 최종 확인</text>
+
+  <rect x="80" y="1790" width="1280" height="70" rx="24" fill="#17222a"/>
+  <text class="footer" x="126" y="1834">다음 단계: 수동 플레이테스트 → 병목 확인 → 필요할 때 Phase 3 스키마 확장 검토</text>
+</svg>

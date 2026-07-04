@@ -58,6 +58,31 @@ func _ready() -> void:
 	_check("drown-river-noncenter", LaneConfig.is_drown_cell(2, 6) and LaneConfig.is_drown_cell(GridUtil.COLS - 1, 17))
 	_check("drown-bridge-safe", not LaneConfig.is_drown_cell(bc, 6) and not LaneConfig.is_drown_cell(bc, 17))
 
+	# 지상 적 물 우회: 앞에 강이 있으면 다리로 돌아간다(비행 적은 직진).
+	_check("river-between-true", LaneConfig.river_between(3, 12) and not LaneConfig.river_between(8, 12))
+	# (2,5)→(2,12): 그리디는 z로 강에 직진하지만 지상 스텝은 다리 열로 수평 우회.
+	_check("ground-detours-at-river",
+		LaneConfig.ground_step(Vector2i(2, 5), Vector2i(2, 12)) == Vector2i(1, 0)
+		and GridUtil.step_toward(Vector2i(2, 5), Vector2i(2, 12)) == Vector2i(0, 1))
+	# 같은 강 행의 다리 위에서 좌우 이동은 진동 없이 수평 스텝(advisor 지적).
+	_check("ground-bridge-same-row",
+		LaneConfig.ground_step(Vector2i(8, 6), Vector2i(10, 6)) == Vector2i(1, 0)
+		and LaneConfig.ground_step(Vector2i(10, 6), Vector2i(8, 6)) == Vector2i(-1, 0))
+	# 강 아래에서 위 성배까지 시뮬레이션: 익사 칸을 한 번도 밟지 않고 도달.
+	var gpath := Vector2i(2, 3)
+	var greached := false
+	var gdrowned := false
+	for _gi in range(400):
+		var gs := LaneConfig.ground_step(gpath, Vector2i(2, 12))
+		if gs == Vector2i.ZERO:
+			greached = true
+			break
+		gpath += gs
+		if LaneConfig.is_drown_cell(gpath.x, gpath.y):
+			gdrowned = true
+			break
+	_check("ground-routes-around-water", greached and not gdrowned)
+
 	# 일반 몬스터 스프라이트 시트 4종이 모두 존재하고 Texture2D로 로드되는지
 	var spr_ok := Enemy.GEN_SHEETS.size() == 4
 	for p in Enemy.GEN_SHEETS:
@@ -74,8 +99,51 @@ func _ready() -> void:
 			knight_ok = false
 	_check("knight-sprites-load", knight_ok)
 
+	# 파괴된 다리(스테이지별 broken_bridges): 그 강 행은 중앙 칸도 익사 칸이 되고,
+	# 지상 적은 그 강을 건너지 못해 물가에서 수평 배회/대기한다. 기본값 []은 기존 동작 불변.
+	var bcol := LaneConfig.bridge_center()
+	_check("bridge-default-intact", not LaneConfig.is_drown_cell(bcol, 17))
+	LaneConfig.broken_bridge_rows = [17, 18]
+	_check("broken-bridge-drowns-center", LaneConfig.is_drown_cell(bcol, 17) and LaneConfig.is_drown_cell(bcol, 18))
+	_check("broken-bridge-blocks-ground", LaneConfig.ground_step(Vector2i(bcol, 16), Vector2i(bcol, 20)) == Vector2i.ZERO)
+	_check("broken-bridge-ground-sidles", LaneConfig.ground_step(Vector2i(bcol - 3, 16), Vector2i(bcol, 20)) == Vector2i(1, 0))
+	_check("broken-bridge-first-band-intact", not LaneConfig.is_drown_cell(bcol, 6) and LaneConfig.ground_step(Vector2i(bcol, 5), Vector2i(bcol, 9)) == Vector2i(0, 1))
+	LaneConfig.broken_bridge_rows = []
+
+	# 레벨 JSON(levels.json): 폴백이 아닌 10+레벨이 로드되고, 스키마가 유효하며(이름·수치
+	# 범위·broken_bridges는 int로 정규화된 강 행), 레벨1은 기존 동작(두 번째 강 밴드 다리
+	# 파괴, spawn 3.0/max 4)을 보존한다 — 에디터(levels.html)가 내보낸 파일의 계약 게이트.
+	_check("levels-json-loads", StageState.count() >= 10)
+	# 스키마 검증은 단일 검증자 StageState.validate_level로 — 로드된 전 레벨이 통과해야 한다.
+	var lv_ok := true
+	for lv in StageState.stages():
+		if StageState.validate_level(lv) != "":
+			lv_ok = false
+	_check("levels-schema", lv_ok)
+	_check("levels-stage1-compat", Array(StageState.stages()[0].get("broken_bridges", [])) == [17, 18]
+		and is_equal_approx(float(StageState.stages()[0]["spawn_interval"]), 3.0)
+		and int(StageState.stages()[0]["max_enemies"]) == 4)
+	# 검증자 부정 케이스: 계약 위반(빈 이름/스폰 간격 0/잔디 행(5) 다리)은 비어 있지 않은 사유를 돌려준다.
+	_check("levels-validator-rejects",
+		StageState.validate_level({"name": ""}) != ""
+		and StageState.validate_level({"name": "x", "spawn_interval": 0.0}) != ""
+		and StageState.validate_level({"name": "x", "broken_bridges": [5]}) != "")
+	# 미지 필드 통과: 정규화가 알려진 6키 외 키를 보존한다(스키마 전방 호환 — 신규 필드 왕복 소실 방지).
+	var lv_extra := StageState.normalized_level({"name": "미지필드", "spawn_interval": 2.0, "boss_id": "wolf_b"})
+	_check("levels-unknown-key-passthrough",
+		lv_extra.get("boss_id") == "wolf_b"
+		and typeof(lv_extra["max_enemies"]) == TYPE_INT
+		and is_equal_approx(float(lv_extra["spawn_interval"]), 2.0))
+
+	# 절차 복셀 고블린 glb가 존재하고 CharacterMesh.build가 pivot을 돌려주는지
+	var gob := CharacterMesh.build("res://scripts/glbs/goblin.glb", 1.15)
+	_check("goblin-glb-builds", not gob.is_empty() and gob["pivot"] is Node3D)
+	if not gob.is_empty():
+		(gob["pivot"] as Node3D).free()
+
 	# 비주얼 업그레이드: 흐르는 강 셰이더 리소스 로드 + MoveGuide reticle 빌드 확인
 	_check("water-shader-loads", ResourceLoader.exists(Board.WATER_SHADER) and load(Board.WATER_SHADER) != null)
+	_check("portal-shader-loads", ResourceLoader.exists(Board.PORTAL_SHADER) and load(Board.PORTAL_SHADER) != null)
 	var mg := MoveGuide.new()
 	add_child(mg)
 	_check("moveguide-builds", mg.get_child_count() == 4)
@@ -94,15 +162,29 @@ func _ready() -> void:
 	_check("board-hash-deterministic",
 		Board._hash2(3, 7) == Board._hash2(3, 7) and Board._hash2(3, 7) != Board._hash2(4, 7))
 
-	# HUD: 영웅 카드가 항상 로스터 수만큼 생성되는지
+	# HUD: 상단 점수 HUD + 하단 영웅 소환 카드 3장. 중앙 GUI/전체 프레임은 여전히 생성하지 않는다.
 	var hud := Hud.new()
 	add_child(hud)
-	_check("hud-hero-cards", hud.hero_card_count() == HeroRoster.count())
-	_check("hud-generated-frame", hud.has_generated_frame())
+	_check("hud-cards", hud.hero_card_count() == HeroRoster.count() and not hud.has_generated_frame())
 	hud.set_summoned({0: true, 2: true})
-	_check("hud-summon-state", hud.summoned_count() == 2)
-	hud.show_result("TEST", Color.WHITE, 7, 3, 9)
-	_check("hud-result-details", hud.result_visible() and hud.result_summary_text().contains("거리 7") and hud.result_summary_text().contains("코인 3"))
+	_check("hud-summon-state-api", hud.summoned_count() == 2)
+	# 결과 오버레이: show_result → 실가시성 true + 요약 채움. 버튼 pressed → retry/menu 시그널 emit. hide → false.
+	var res_fired := {"retry": false, "menu": false}
+	hud.retry_pressed.connect(func() -> void: res_fired["retry"] = true)
+	hud.menu_pressed.connect(func() -> void: res_fired["menu"] = true)
+	hud.show_result("승리", Color(0.3, 0.8, 0.3), 7, 3, 9)
+	_check("hud-result-shown", hud.result_visible() and hud.result_summary_text().contains("거리 7"))
+	# 버튼 pressed 핸들러가 AudioManager.sfx("button")를 부른다. 종료 직전 재생을 걸면 헤드리스 오디오
+	# 풀이 exit에서 스트림을 물고 놓지 않아 경고가 뜬다 — 시그널 배선만 검증하면 되므로 잠깐 뮤트한다
+	# (_muted 직접 설정 → set_muted의 _persist를 피해 세이브 오염 없음).
+	var prev_mute := AudioManager.is_muted()
+	AudioManager._muted = true
+	hud.result_retry_button().emit_signal("pressed")
+	hud.result_menu_button().emit_signal("pressed")
+	AudioManager._muted = prev_mute
+	_check("hud-result-buttons-emit", res_fired["retry"] and res_fired["menu"])
+	hud.hide_result()
+	_check("hud-result-hidden", not hud.result_visible())
 	hud.free()
 
 	# Refactor helpers: central config, gesture resolver, enemy spawn fallback, water helper.
@@ -113,7 +195,249 @@ func _ready() -> void:
 	_check("gesture-resolver", tap["dir"] == Vector2i(0, 1) and swipe_right["dir"] == Vector2i(-1, 0))
 	var fallback := EnemySpawner.fallback_spawn_cell(Vector2i(GridUtil.COLS / 2, 0))
 	_check("enemy-spawner-fallback", absi(fallback.x - GridUtil.COLS / 2) + absi(fallback.y - 0) >= GameConfig.ENEMY_MIN_SPAWN_DISTANCE)
-	_check("water-safe-row", WaterResolver.safe_row_below(6) == 5)
+	# 스폰 셀 물 레인 리젝트(#9b): 지상 적이 강에 스폰되면 도하 금지 가드(LaneConfig.ground_step)가
+	# 무력화돼 물을 걸어서 통과한다. choose_spawn_cell/fallback_spawn_cell 모두 강(물) 행을 절대
+	# 반환하지 않아야 한다. 성배를 강 밴드(6,7 / 17,18) 근처에 두어 스폰 링이 강 행을 덮게 만든 뒤 대량 표집.
+	var spawn_water_ok := true
+	for gcell in [Vector2i(LaneConfig.bridge_center(), 8), Vector2i(LaneConfig.bridge_center(), 16)]:
+		for _si in range(200):
+			var scell: Vector2i = EnemySpawner.choose_spawn_cell(gcell)
+			if LaneConfig.is_water(scell.y):
+				spawn_water_ok = false
+	_check("spawn-cell-never-water", spawn_water_ok)
+	# 폴백도 물 행을 피한다(결정론). 성배 행을 전 구간 훑어 어떤 폴백도 강에 떨어지지 않음을 단언.
+	var fallback_water_ok := true
+	for gz in range(GridUtil.ROWS):
+		var fcell: Vector2i = EnemySpawner.fallback_spawn_cell(Vector2i(LaneConfig.bridge_center(), gz))
+		if LaneConfig.is_water(fcell.y):
+			fallback_water_ok = false
+	_check("fallback-cell-never-water", fallback_water_ok)
+	# water-knockback: 익사 직전 '마지막 안전 셀'(GameManager._player_last_safe) 추적은 직전 비-익사
+	# 셀을 남겨야 한다(다리 포함). GameManager._process의 기록 규칙(not is_drown_cell일 때만 갱신)을 재현.
+	var kbc := LaneConfig.bridge_center()
+	var kseq: Array[Vector2i] = [Vector2i(kbc, 5), Vector2i(kbc, 6), Vector2i(2, 6)]  # 땅 → 다리(강행·안전) → 강물(익사)
+	var klast: Vector2i = kseq[0]
+	for kc in kseq:
+		if not LaneConfig.is_drown_cell(kc.x, kc.y):
+			klast = kc
+	# 강물(익사 칸) 진입 시 넉백 목적지는 '직전 다리 칸'이어야 한다(아래 행 복귀가 아니라 왔던 안전 셀).
+	_check("water-knockback-last-safe",
+		klast == Vector2i(kbc, 6)
+		and not LaneConfig.is_drown_cell(klast.x, klast.y)
+		and LaneConfig.is_water(klast.y))
+
+	# 호위(성배마차 수행원) 전투: CombatResolver.resolve_escorts. HP=ESCORT_HP, 몬스터와 부딪히면
+	# 서로 1뎀. 강한 적(즉사 안 함)과 3번 부딪히면 호위 hp 3→2→1→0(사망). 잡몹은 호위 1충돌로 즉사+코인.
+	var ec_grail := Grail.new()  # Enemy.init 요구(테스트 경로에선 역참조 안 함). 트리에 안 붙임.
+	var ec_esc := Node3D.new()
+	add_child(ec_esc)  # 트리에 넣어 global_position 유효(호위는 grail 자식이라 실게임도 global_position 사용).
+	ec_esc.set_meta("hp", 3)  # GameManager.ESCORT_HP와 동일 값(스펙: 호위 기본 HP 3).
+	ec_esc.position = Vector3(5.0, 0.0, 5.0)
+	var ec_hits: Array = []
+	var ec_kills := {"n": 0}
+	var ec_on_kill := func(_p: Vector3) -> void: ec_kills["n"] += 1
+	var ec_on_hit := func(_i: int, hp: int) -> void: ec_hits.append(hp)
+	var ec_strong := Enemy.new()
+	ec_strong.init(ec_grail, Vector2i(2, 2), 5)
+	ec_strong.hp = 5
+	for _n in 3:
+		ec_strong.position = ec_esc.position  # 붙어 있다고 가정(넉백 무효화).
+		ec_strong.stun = 0.0
+		CombatResolver.resolve_escorts([ec_strong], {0: ec_esc}, ec_on_kill, ec_on_hit)
+	_check("escort-dies-after-3-hits", int(ec_esc.get_meta("hp")) == 0 and ec_hits == [2, 1, 0] and ec_strong.hp == 2)
+	# 잡몹(hp1)은 호위 1충돌로 즉사 + enemy_killed(코인) + 호위 -1.
+	var ec_esc2 := Node3D.new()
+	add_child(ec_esc2)
+	ec_esc2.set_meta("hp", 3)
+	ec_esc2.position = Vector3(8.0, 0.0, 8.0)
+	var ec_weak := Enemy.new()
+	ec_weak.init(ec_grail, Vector2i(3, 3), 1)
+	ec_weak.hp = 1
+	ec_weak.position = ec_esc2.position
+	ec_weak.stun = 0.0
+	var ec_eb: Array = [ec_weak]
+	CombatResolver.resolve_escorts(ec_eb, {0: ec_esc2}, ec_on_kill, ec_on_hit)
+	_check("escort-kills-weak-mob", ec_kills["n"] == 1 and ec_eb.size() == 0 and int(ec_esc2.get_meta("hp")) == 2)
+	ec_strong.free()
+	ec_esc.free()
+	ec_esc2.free()
+	ec_grail.free()
+
+	# Core combat/drown loop: CombatResolver.resolve, Grail i-frames/drain, WaterResolver.update.
+	# Follows the escort tests above (fake actors + counting callbacks). Actors go in the tree only
+	# when a path needs it (Player.knockback uses create_tween; resolve reads killed enemy's
+	# global_position). Grail stays out of the tree (avoid _ready mesh build) with hp set by hand.
+	var cb_kills := {"n": 0}
+	var cb_grail_dmg := {"n": 0}
+	var cb_on_kill := func(_p: Vector3) -> void: cb_kills["n"] += 1
+	var cb_on_grail := func() -> void: cb_grail_dmg["n"] += 1
+	# Player must be in the tree — knockback()'s create_tween() returns null otherwise.
+	var cb_player := Player.new()
+	add_child(cb_player)
+	var cb_grail := Grail.new()  # not in tree; hp defaults to 0.0 so set it per-test.
+
+	# 1) Weak mob (hp 1) inside HIT_DISTANCE (0.6) of the player: dies, leaves the array, one kill,
+	#    player knocked back one tile away from the enemy (+x enemy -> player pushed to -x).
+	cb_player.position = Vector3(5.0, 0.0, 5.0)
+	cb_player.cx = 5
+	cb_player.cz = 5
+	var cb_weak := Enemy.new()
+	cb_weak.init(cb_grail, Vector2i(5, 5), 1)
+	add_child(cb_weak)  # in tree so resolve's e.global_position is valid.
+	cb_weak.hp = 1
+	cb_weak.stun = 0.0
+	cb_weak.position = Vector3(5.3, 0.0, 5.0)  # set after _ready (which overwrites position).
+	var cb_arr: Array = [cb_weak]
+	cb_kills["n"] = 0
+	CombatResolver.resolve(cb_arr, cb_player, cb_grail, cb_on_kill, cb_on_grail)
+	_check("combat-kills-weak-mob",
+		cb_arr.size() == 0 and cb_kills["n"] == 1 and cb_player.cx == 4)
+
+	# 2) Strong mob (hp 2) survives one pass at hp 1, stunned + knocked back, no kill fired.
+	#    This takes the knockback branch (reads e.position, not global_position) -> no tree needed.
+	cb_player.position = Vector3(5.0, 0.0, 5.0)
+	cb_player.cx = 5
+	cb_player.cz = 5
+	var cb_strong := Enemy.new()
+	cb_strong.init(cb_grail, Vector2i(5, 5), 2)
+	cb_strong.hp = 2
+	cb_strong.stun = 0.0
+	cb_strong.position = Vector3(5.3, 0.0, 5.0)
+	var cb_arr2: Array = [cb_strong]
+	cb_kills["n"] = 0
+	CombatResolver.resolve(cb_arr2, cb_player, cb_grail, cb_on_kill, cb_on_grail)
+	_check("combat-strong-survives",
+		cb_arr2.size() == 1 and cb_strong.hp == 1 and cb_strong.stun > 0.0 and cb_kills["n"] == 0)
+	cb_strong.free()
+
+	# 3) Enemy adjacent to the grail (player far away): grail_damaged fires, grail hp drops one,
+	#    enemy is consumed and enemy_killed fires (current intended behavior).
+	cb_player.position = Vector3(10.0, 0.0, 10.0)
+	cb_player.cx = GridUtil.clamp_col(10)
+	cb_player.cz = GridUtil.clamp_row(10)
+	cb_grail.hp = cb_grail.max_hp
+	cb_grail._invincible = 0.0
+	var cb_ge := Enemy.new()
+	cb_ge.init(cb_grail, Vector2i(0, 0), 1)
+	add_child(cb_ge)  # in tree for resolve's e.global_position on the kill.
+	cb_ge.hp = 1
+	cb_ge.stun = 0.0
+	cb_ge.position = Vector3(0.3, 0.0, 0.0)  # grail.position is origin; 0.3 < HIT_DISTANCE.
+	var cb_arr3: Array = [cb_ge]
+	cb_kills["n"] = 0
+	cb_grail_dmg["n"] = 0
+	CombatResolver.resolve(cb_arr3, cb_player, cb_grail, cb_on_kill, cb_on_grail)
+	_check("combat-grail-hit",
+		cb_grail_dmg["n"] == 1 and is_equal_approx(cb_grail.hp, float(cb_grail.max_hp) - 1.0)
+		and cb_arr3.size() == 0 and cb_kills["n"] == 1)
+	cb_player.free()
+	cb_grail.free()
+
+	# 4) Grail.take_damage i-frames: back-to-back calls, the second is inside the 1s invuln window
+	#    so it returns false and hp only drops once.
+	var gi := Grail.new()
+	gi.hp = gi.max_hp
+	var gi_first := gi.take_damage()
+	var gi_second := gi.take_damage()
+	_check("grail-iframe",
+		gi_first and not gi_second and is_equal_approx(gi.hp, float(gi.max_hp) - 1.0))
+	gi.free()
+
+	# 5) Grail.drain cumulative >= max_hp: died emits exactly once, hp clamps at 0, post-death
+	#    drain returns false (no re-emit).
+	var gd := Grail.new()
+	gd.hp = gd.max_hp
+	var gd_died := {"n": 0}
+	gd.died.connect(func() -> void: gd_died["n"] += 1)
+	gd.drain(2.0)
+	gd.drain(2.0)
+	gd.drain(2.0)  # 5 -> 0, died fires here.
+	var gd_after := gd.drain(1.0)  # hp already 0 -> false.
+	_check("grail-drain-dies",
+		gd_died["n"] == 1 and is_equal_approx(gd.hp, 0.0) and not gd_after)
+	gd.free()
+
+	# 6) WaterResolver.update live path. Player only uses ride()/is_hopping() here -> no tree needed.
+	#    On a drown cell with a log covering the player's x: rides (drifts), no drown callback.
+	var wp := Player.new()
+	wp.cx = 2
+	wp.cz = 6  # is_drown_cell(2, 6) is a non-bridge river cell.
+	wp.position = Vector3(2.0, 0.0, 6.0)
+	var wp_drowns := {"n": 0}
+	var wp_on_drown := func(_cz: int, _d: float) -> void: wp_drowns["n"] += 1
+	var wlog := Log.new()
+	wlog.init(6, 1, 1.2, 2.6, 2.0)  # cz 6, centered on x=2 so covers_x(2.0).
+	WaterResolver.update(wp, [wlog], 0.1, wp_on_drown)
+	_check("water-ride-no-drown", wp_drowns["n"] == 0 and wp.position.x > 2.0)
+	# Off any log on the same water row: drown callback fires.
+	wp.position = Vector3(2.0, 0.0, 6.0)
+	wp.cx = 2
+	wp_drowns["n"] = 0
+	WaterResolver.update(wp, [], 0.1, wp_on_drown)
+	_check("water-off-log-drowns", wp_drowns["n"] == 1)
+	wlog.free()
+	wp.free()
+
+	# SaveManager 값별 타입 검증 병합(순수 함수, 파일 I/O 없음) — 오염된 저장값이
+	# 크래시로 이어지지 않고 디폴트로 폐기되는지, 유효 저장값은 그대로 반영되는지.
+	var sm_def := {
+		"version": 1,
+		"best_score": 0,
+		"total_coins": 0,
+		"active_hero": 0,
+		"hero_levels": {"ravi": 1, "sohee": 1, "aron": 1},
+		"unlocked_stage": 0,
+		"audio": {"muted": false, "bgm_db": -6.0, "sfx_db": -2.0},
+	}
+	# (a) 탑레벨 타입 오염: dict 자리에 스칼라 → 디폴트 dict로 폐기, 유효 스칼라는 반영.
+	var sm_a := SaveManager.merged_with_defaults(sm_def, {"hero_levels": 5, "best_score": 42})
+	_check("save-merge-toplevel-type-guard",
+		sm_a["hero_levels"] is Dictionary
+		and int(sm_a["hero_levels"]["ravi"]) == 1
+		and int(sm_a["best_score"]) == 42)
+	# (b) 중첩 타입 오염: audio.muted가 문자열 → 그 키만 디폴트, 형제 유효값은 반영.
+	var sm_b := SaveManager.merged_with_defaults(sm_def, {"audio": {"muted": "yes", "bgm_db": -12.0}})
+	_check("save-merge-nested-type-guard",
+		sm_b["audio"]["muted"] == false
+		and is_equal_approx(float(sm_b["audio"]["bgm_db"]), -12.0)
+		and is_equal_approx(float(sm_b["audio"]["sfx_db"]), -2.0))
+	# (c) 중첩 dict 자리에 스칼라(audio:"x") → dict 통째로 디폴트 유지.
+	var sm_c := SaveManager.merged_with_defaults(sm_def, {"audio": "x"})
+	_check("save-merge-nested-nondict-guard",
+		sm_c["audio"] is Dictionary and sm_c["audio"]["muted"] == false)
+	# (d) 유효 부분 저장: 있는 키는 반영, 없는 키는 디폴트로 보강.
+	var sm_d := SaveManager.merged_with_defaults(sm_def, {"total_coins": 7, "unlocked_stage": 3})
+	_check("save-merge-valid-partial",
+		int(sm_d["total_coins"]) == 7
+		and int(sm_d["unlocked_stage"]) == 3
+		and int(sm_d["best_score"]) == 0
+		and int(sm_d["hero_levels"]["sohee"]) == 1)
+	# (e) JSON 숫자는 float로 도착 — int 디폴트 키는 진짜 int로 정규화(탑레벨·중첩 모두).
+	var sm_e := SaveManager.merged_with_defaults(sm_def, {"best_score": 99.0, "hero_levels": {"ravi": 4.0}})
+	_check("save-merge-float-to-int-normalize",
+		typeof(sm_e["best_score"]) == TYPE_INT and sm_e["best_score"] == 99
+		and typeof(sm_e["hero_levels"]["ravi"]) == TYPE_INT and sm_e["hero_levels"]["ravi"] == 4)
+
+	# Spine GDExtension(4.2, Game/bin/): 확장 로드 + ONIGIRL00 반입 스켈레톤 데이터 검증.
+	# 클래스 참조는 전부 문자열(ClassDB) — 확장이 빠져도 이 스크립트 파싱은 성공하고 테스트만 FAIL.
+	# headless에선 load("*.spatlas")가 텍스처를 안 채우므로 명시 API(load_from_atlas_file)를 쓴다.
+	_check("spine-extension-loaded", ClassDB.class_exists("SpineSprite") and ClassDB.class_exists("SpineSkeletonDataResource"))
+	var sp_ok := false
+	var sp_anims: Array = []
+	if ClassDB.class_exists("SpineSkeletonDataResource"):
+		var sp_atlas: Object = ClassDB.instantiate("SpineAtlasResource")
+		var sp_skel: Object = ClassDB.instantiate("SpineSkeletonFileResource")
+		if sp_atlas.load_from_atlas_file("res://assets/onigirl/onigirl/export2/onigirl_front.spatlas") == OK \
+				and sp_skel.load_from_file("res://assets/onigirl/onigirl/export2/onigirl_front.spskel") == OK:
+			var sp_data: Object = ClassDB.instantiate("SpineSkeletonDataResource")
+			sp_data.set_atlas_res(sp_atlas)
+			sp_data.set_skeleton_file_res(sp_skel)
+			sp_data.update_skeleton_data()
+			sp_ok = sp_data.is_skeleton_data_loaded()
+			if sp_ok:
+				for sp_a in sp_data.get_animations():
+					sp_anims.append(sp_a.get_name())
+	_check("spine-onigirl-loads", sp_ok and sp_anims.size() > 0)
 
 	print("[selftest] ALL PASS" if _fail == 0 else "[selftest] %d FAIL" % _fail)
 	get_tree().quit(0 if _fail == 0 else 1)

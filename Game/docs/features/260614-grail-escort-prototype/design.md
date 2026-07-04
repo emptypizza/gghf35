@@ -24,18 +24,33 @@ created: 2026-06-14
 > **+ L/R 스프라이트 버그 수정**: 좌우 이동 시 주인공이 반대로 보이던 버그를 `knight_left/right.png`
 > 콘텐츠 스왑으로 해결(추출 단계 라벨이 뒤바뀌어 있었음, 코드 로직은 불변). 계획서:
 > `260628-mokup1-visual-upgrade/plan.md`.
+>
+> **2026-06-29 — 제품 방향 재확정(엔진/콘셉트 결정)**: 검수 과정에서 "Unity 공항 탈출 게임
+> (소녀 주인공·가면 NPC·궤적 액션·아이템 생존)"으로의 전환안이 제기됐으나, 그 전제는 이 저장소·
+> 기록 어디에도 근거가 없어(repo는 일관되게 Godot 성배 호위, 셀프테스트 41/41 통과) **폐기**했다.
+> **확정 방향: 이 문서의 Godot 4.7 성배마차 호위 프로토타입을 유지·발전**한다. Unity 전환·마이그레이션은
+> 하지 않는다. 이후 작업은 Godot 저장소 검수/개선(코드 구조 분리·테스트 보강·콘텐츠 확장 등)으로 진행한다.
+>
+> **2026-06-30 — 하단 영웅 소환 카드 UI 복원**: `Hud.gd`가 한동안 "상단 점수만" 최소 HUD로 축소돼
+> 이 문서가 기술하는 하단 영웅 카드가 코드에 없었다(소환 백엔드 `_toggle_escort`/`_summon_escort`와
+> `hero_summon_toggled` 시그널은 그대로 살아 있었음). 이번 작업에서 **하단 3카드(라비/소희/아론)를
+> 다시 빌드**해 코드를 설계와 재동기화했다 — 카드 = 포트레이트(`assets/portraits/<id>.png`, 없으면
+> 역할 아이콘 폴백) + 이름 + 레벨 배지, 탭하면 `hero_summon_toggled(index)`로 해당 영웅 glb 호위를
+> 마차 옆 슬롯에 소환(다시 탭=거둠), **소환 중인 카드는 위로 솟으며 영웅색 테두리 + "출전중" 태그**로
+> 강조된다. 셀프테스트 `hud-cards`(카드 수 == 로스터 수)로 교체. 소환 호위는 여전히 **코스메틱 동행**
+> (전투/방어는 하지 않고 마차와 함께 전진). 활성 영웅 교체용 편집 오버레이는 이번 범위 밖(미복원).
 
 ## 1. 게임 개요
 
 - 4방향 그리드 보드 위에서 **자동 전진하는 성배마차(馬車)** 를 **검 든 용사**가 호위한다.
 - 보드는 **레인 밴드**(잔디 / 파란 강 / 흙길)로 구성. 강은 통나무 다리(중앙)로 안전 횡단하거나,
-  떠다니는 통나무에 올라타 건넌다(Crossy Road/Frogger식). 다리 밖 물에 빠지면 **익사 → 첨벙 복귀**.
+  떠다니는 통나무에 올라타 건넌다(Crossy Road/Frogger식). 다리 밖 물에 빠지면 **익사**(잠긴 동안 좌상단 호위 HP가 조금씩 감소 → 곧 물에 들어오기 직전 밟던 땅으로 첨벙 넉백).
 - 짐승 적들이 성배로 추격해 오고, 용사가 몸으로 받아쳐(용사·적 양쪽 **1칸 상호 넉백** + 적 기절) 막는다.
 - **클리어**: 성배마차가 끝 행의 **빛나는 포탈**에 도달.
 - **게임오버**: 성배 HP 0.
 - **스코어** = 마차가 전진한 행 수, **BEST** 세션 최고, **코인** = 적 처치 누적.
 - 영웅 로스터: **라비 / 소희 / 아론**. **게임 시작 시 마차 주변 호위는 아무도 없고**, 하단 HUD 영웅 카드를 탭하면 해당 영웅이 **호위 NPC로 소환**된다(다시 탭=거둠). 플레이어가 조작하는 활성 영웅 교체는 편집 오버레이의 "선택"이 담당.
-- 스테이지 1개. 실시간 진행(입력 대기 없음).
+- 스테이지 10개 — `levels/levels.json`이 단일 진실(레벨 에디터 `tools/design-site/levels.html`로 편집·생성, [레벨 디자인 툴 설계](../260702-level-design-tool/design.md)). 실시간 진행(입력 대기 없음).
 
 ## 2. 그리드 / 좌표
 
@@ -49,7 +64,8 @@ created: 2026-06-14
   - `z ≤ 2` 및 `z ≥ ROWS-2`: 항상 **잔디**(시작/포탈 안전지대).
   - 강 밴드 `RIVER_BANDS = [6..7, 17..18]`, 흙길 밴드 `PATH_BANDS = [12, 24]`, 나머지 잔디.
 - **다리**: 강 레인의 중앙 `±BRIDGE_HALF(=1)` 칸은 통나무 다리(안전). 성배마차·용사가 이 다리로 강을 건넌다.
-- `is_drown_cell(cx,cz)` = 강 레인 AND 다리 칸 아님. 용사가 이 칸에서 통나무 위가 아니면 익사.
+- **파괴된 다리(2026-07-02)**: 스테이지별 `broken_bridges`(StageState → `LaneConfig.broken_bridge_rows` 주입, 결정론)로 특정 강 행의 다리를 부술 수 있다. **스테이지1은 두 번째 강 밴드(z=17–18)의 다리가 파괴** — 그 강은 중앙 칸도 익사 칸이라 **통나무로만 횡단**하고, 지상 적은 건너지 못해 물가에서 수평 배회한다(`ground_step`). 성배마차는 물 면역이라 그대로 통과. 타일은 물로 남고 부러진 널빤지 잔해가 결정론 배치(`Board._build_broken_bridges`). 기본 `[]` = 기존 동작.
+- `is_drown_cell(cx,cz)` = 강 레인 AND (온전한 다리의) 다리 칸 아님. 용사가 이 칸에서 통나무 위가 아니면 익사.
 - 강 레인 통나무 드리프트: `river_dir(z)`(짝/홀 ±1 교차), `river_speed(z)`(레인별 1.0~1.7 u/s).
 
 ## 3. 액터별 이동 모델 (핵심)
@@ -58,7 +74,7 @@ created: 2026-06-14
 |---|---|---|
 | **성배(Grail)** | 일정 속도(≈0.667 u/s)로 `+z` 연속 직진 | 기존 평균 속도(1타일/1.5초)는 유지하고 끊김 없이 전진. 목표 도달 시 `Win` 신호 |
 | **용사(Player)** | 입력당 1타일 hop (4방향) | **방향키/WASD 한 번 누름 = 1타일 hop**(누르고 있으면 일정 간격 연속 hop), 모바일은 **스와이프/드래그**(탭=전진). 0.12s 트윈, 경계 클램프 |
-| **적(Enemy)** | **연속 슬라이드 + 직각 전용** | 일정 속도로 레인을 따라 이동. **타일 중심에 도달할 때만** 성배와의 맨해튼 거리를 줄이는 4방향 중 하나로 방향 전환. **대각선 이동 절대 없음**(팩맨 유령식 격자 추적). 잡몹은 HP 1, 강한 적은 HP 2~3이며 더 크고 느리다. |
+| **적(Enemy)** | **연속 슬라이드 + 직각 전용** | 일정 속도로 레인을 따라 이동. **타일 중심에 도달할 때만** 성배와의 맨해튼 거리를 줄이는 4방향 중 하나로 방향 전환. **대각선 이동 절대 없음**(팩맨 유령식 격자 추적). **지상 적은 강을 직진하지 않고 다리 칸으로 우회해서 건넌다**(`LaneConfig.ground_step`; 다리가 파괴된 강은 건너지 못하고 물가에서 수평 배회); **비행 적(박쥐)만 물 위를 직진**(`_flying`). 잡몹은 HP 1, 강한 적은 HP 2~3이며 더 크고 느리다. |
 
 > 핵심: 성배는 마차처럼 일정 속도로 앞으로 굴러가고, 용사는 칸 단위 hop(길건너친구식), 적은 격자 레인 위 연속 이동이되 방향 전환은 타일 중심에서만 직각으로. 비스듬한 직선 돌진 금지.
 >
@@ -79,10 +95,20 @@ created: 2026-06-14
 - 용사가 매 프레임 자기 셀이 `is_drown_cell`이고 hop 중이 아니면:
   - 그 행의 통나무(`Log`) 중 용사 x를 덮는 것이 있으면 → **탑승**(통나무 드리프트만큼 x로 실려 이동).
     실려서 보드 밖으로 나가면 익사.
-  - 없으면 → **익사**: 현재 행 아래의 가장 가까운 비-강 행으로 첨벙 복귀(`splash_reset`, HP 손실 없음).
-- 성배마차·적은 물 면역(마차는 마법 호위 대상, 적은 격자 추격 유지). 물/통나무는 **용사 전용 위험**.
-- 적 종류: 잡몹 HP 1(기존 크기/속도), 강한 적 HP 2~3(더 큰 어두운 보라색, 약간 느림).
-- HP 0 → `GameOver`. 성배 `z=GridUtil.Rows - 1` 도달 → `Win`. 패배/승리 확정 시 성배·용사·적의 진행을 정지한다.
+  - 없으면 → **익사(점진 피해 + 직전 땅으로 넉백)**: 물에 잠긴 동안 좌상단 호위(성배) HP가 초당
+    `WATER_DROWN_DPS(=1.0)`만큼 **조금씩 깎이고**(소수 HP라 HP 바가 부드럽게 줄어듦), `WATER_RESCUE_DELAY(=0.5s)`만큼
+    잠기면 **물에 들어오기 직전 밟고 있던 땅(`_player_last_safe`)으로 첨벙 넉백**(`splash_reset`)된다 — 빠진 자리에서
+    앞이 아니라 **왔던 땅으로 튕겨 나간다**. `_player_last_safe`는 `GameManager._process`가 매 프레임 `not
+    is_drown_cell`일 때만 갱신해, 익사 칸에 있는 동안엔 "물 들어오기 전 안전 셀(땅·다리)"이 보존된다. 드레인으로
+    HP가 0이 되면 패배. `GameManager._drown_player(_cz, delta)` → `Grail.drain(amount)`(무적 무관) → `health_changed`
+    → HUD HP 바.
+    (이전: 즉시 복귀·HP 손실 없음 → 2026-06-30 점진 피해 → **2026-06-30 직전 땅으로 넉백**(가장 가까운 비-강 행
+    복귀에서 변경). 넉백 대상은 다리 칸도 포함하는 "직전 비-익사 셀"이라, 다리에서 옆 물로 빠지면 그 다리 칸으로 되돌아온다.)
+- 성배마차는 물 면역(마법 호위 대상, 다리로 강을 건넌다). 물/통나무 익사는 **용사 전용 위험**(익사 시 호위 HP 점진 감소).
+- **적의 강 횡단**(2026-06-30): 지상 적은 더 이상 물 위를 직진하지 않는다. 앞에 강이 끼면(`river_between`) 다리 열(중앙 ±`BRIDGE_HALF`)로 수평 우회한 뒤 다리 위에서 강을 건넌다(`LaneConfig.ground_step`). 다리 위 같은 행에서의 좌우 이동은 진동 없이 수평 스텝으로 처리. **박쥐(`gen/bat/`)만 비행(`_flying`)** — 물 위를 직진하며 시각적으로 살짝 떠 있다(그림자는 지면 유지 → 부양감).
+- 적 종류: 잡몹 HP 1(기존 크기/속도), 강한 적 HP 2~3(더 큰 어두운 보라색, 약간 느림). 잡몹 스프라이트 4종(고블린/슬라임/스켈레톤/박쥐) 랜덤. **고블린은 좌측을 바라보도록 시트를 셀별 좌우 반전**(2026-06-30).
+- HP 0 → `GameOver`. 성배 `z=GridUtil.Rows - 1` 도달 → `Win`. 패배/승리 확정 시 성배·용사·적의 진행을 정지하고 `Hud`가 **중앙 결과 오버레이**를 띄운다(§5의 화면 흐름 참조).
+- **게임오버 프레임 가드**(2026-07-03): 패배는 프레임 중간에도 날 수 있다(익사 → `Grail.drain` → `died` → `_on_lose`, 또는 성배 피격 → `died`). 그래서 `GameManager._process`는 상단 1회뿐 아니라 `WaterResolver.update`·`CombatResolver.resolve` **직후에도** `_state != PLAYING`을 재검사해, 같은 프레임의 스폰 tick·전투 resolve·코인 적립이 끝난 게임에서 돌지 않게 막는다(이전엔 그 프레임에 스폰된 적이 `_freeze_actors` 순회 이후 추가돼 얼지 않고 게임오버 화면 위를 돌아다녔다). 사후 입력도 차단: 홉 제스처(`hop_requested`)·호위 소환/해제(`_toggle_escort`)는 `_state == PLAYING`일 때만 수행하며, 키보드 홉은 `_freeze_actors`가 `Player.set_process(false)`로 이미 멈춘다.
 
 ## 5. 씬 / 스크립트 구조
 
@@ -93,35 +119,38 @@ Game/
   StageSelect.tscn       # 루트 CanvasLayer + StageSelect 코드-빌드 UI
   Main.tscn              # 루트 Node3D + 카메라/조명/보드/UI 조립
   audio/                 # (신규) 게임 사운드 WAV (BGM 2 + SFX 14). AudioManager가 res://audio/로 참조
+  levels/levels.json     # (신규) 레벨 1~10 정의(이름·스폰 난이도·broken_bridges). 레벨 에디터로 편집, export는 include_filter="*.json"으로 동봉
+  bin/                   # (신규) spine-godot GDExtension 4.2 (플랫폼별 바이너리, LFS. Android용 .so는 APK에 자동 번들)
+  assets/onigirl/        # (신규) ONIGIRL00 반입 어셋 라이브러리 — Spine 4.2.43 캐릭터 12종(적 11+플레이어)+UI 일러스트+WAV. spskel/spatlas/spjson 규약·라이선스 주의는 assets/onigirl/README.md
   scripts/
     SaveManager.gd       # (신규) autoload: user://save.json 영속화(BEST·누적코인·영웅레벨·활성영웅·해금스테이지·사운드설정)
-    StageState.gd        # (신규) autoload: 선택 스테이지 + 난이도(스폰간격/동시적수/강적비율/적속도). 보드는 동일, 적 압박만 변동
+    StageState.gd        # (신규) autoload: 선택 스테이지 + 난이도(스폰간격/동시적수/강적비율/적속도/파괴다리). res://levels/levels.json 로드·검증(int 정규화), 스키마 불량 시 FALLBACK_STAGES(3레벨)로 통째 폴백. 보드는 동일, 적 압박만 변동
     AudioManager.gd      # (신규) autoload: BGM 1채널(루프) + SFX 폴리포니 풀. 논리 이벤트명→파일. 헤드리스에서 안전(no-op)
     MenuUI.gd            # (신규) Title/StageSelect 공용 스타일 헬퍼(라운드 패널/아웃라인 텍스트/그라데이션 배경)
     TitleScreen.gd       # 타이틀(게임명 + START → StageSelect + 사운드 토글). 로비 BGM, MenuUI 톤
-    StageSelect.gd       # 스테이지 카드 N장(SaveManager 해금 상태로 잠금/해제) → StageState.select() 후 Main.tscn
+    StageSelect.gd       # 스테이지 카드 N장 2열 그리드(행 높이는 레벨 수에 적응, SaveManager 해금 상태로 잠금/해제) → StageState.select() 후 Main.tscn
     GameManager.gd       # 상태(Playing/Win/Lose), 스테이지 난이도 적용, 적/통나무 스폰, 물 판정, HP/스코어/코인, 호위 NPC 소환/해제(_toggle_escort/_summon_escort/_dismiss_escort), 활성 영웅 교체(편집), 사운드·세이브 훅, 재시작
     GridUtil.gd          # 그리드↔월드 변환, 경계
-    LaneConfig.gd        # (신규) 레인 타입(잔디/강/길) 결정론 배치, 다리/익사/통나무 파라미터
+    LaneConfig.gd        # (신규) 레인 타입(잔디/강/길) 결정론 배치, 다리/익사/통나무 파라미터, 지상 적 강 우회 경로(river_between/ground_step)
     Board.gd             # (신규) 레인 타일(머티리얼별 MultiMesh 배칭, 잔디/흙길=솟은·함몰 박스, 강=흐르는 물 셰이더) + 다리 + 가장자리 소품(나무/덤불/바위/그루터기/상자/배럴/통나무더미) + 꽃 + 랜드마크(집/대장간/상점/울타리) + 계단·블록·파티클 포탈
     shaders/water.gdshader # (신규, 2026-06-28) GLES3-safe spatial. 월드 좌표 기반 seamless 파도+포말 발광. 강 타일 단일 배치
     MoveGuide.gd         # (신규, 2026-06-28) class_name MoveGuide. 플레이어 발밑 흰 하이라이트 박스 reticle(4변, 맥동). 시각 전용, GameManager가 attach(player)
     Log.gd               # (신규) 강 통나무 드리프트 플랫폼(래핑), 탑승 판정, 물 위 bob 시각 피드백
-    HeroRoster.gd        # (신규) 영웅 데이터(라비→Warrior / 소희→Healer / 아론→Wizard) + portrait_path·badge_color·role_icon. 활성영웅·레벨은 SaveManager 영속, 라이브 교체 가능
-    CharacterMesh.gd     # (신규) glbs/ 복셀 캐릭터를 타일 기준으로 정규화(고정 스케일+Idle 루프), pivot 래핑 로더
+    HeroRoster.gd        # (신규) 영웅 데이터(라비→Warrior / 소희→Gatpa(assets/) / 아론→Wizard) + portrait_path·badge_color·role_icon. 활성영웅·레벨은 SaveManager 영속, 라이브 교체 가능
+    CharacterMesh.gd     # (신규) glbs/·assets/ 복셀 캐릭터를 타일 기준으로 정규화(고정 스케일+Idle 루프), pivot 래핑 로더. native 실측 높이는 NATIVE_HEIGHT 등록 필수
     Grail.gd             # 연속 전진, HP, 무적, Win/Death 신호 — 비주얼은 성배마차(몸체+캐노피+바퀴+발광 성배)만. 호위 동행은 Grail이 만들지 않고, GameManager가 카드 소환 시 마차에 attach(상시 동행 아님)
     Player.gd            # 4방향 grid hop(키 입력 트리거), 넉백 충돌, 통나무 탑승(ride)/익사 복귀(splash_reset). 메시=흰머리 기사 4방향 빌보드 스프라이트(gen/hero/, 방향별 텍스처 스왑), 없으면 영웅 glb(pivot) 폴백. rebuild_visual()로 라이브 교체
-    Enemy.gd             # 연속 직각 그리드 추적(스테이지 속도배수), 충돌 판정(1칸 넉백). 메시=일반몹→스프라이트 4종 랜덤 / 강한적→Boogeyman glb, 폴백=프리미티브
-    Hud.gd               # 목업 HUD: 상단(Guardian/HP바/스코어/BEST/코인) + 하단 영웅카드(포트레이트·역할아이콘, 탭=호위 NPC 소환/해제, 카드에 소환/호위 중 표식 → hero_summon_toggled) + 편집(코인 레벨업 + "선택"=활성 영웅 교체 hero_selected) + 스와이프/드래그. OS 이모지→노드 아이콘(Polygon2D 검/하트/지팡이, 드로운 금화)
+    Enemy.gd             # 연속 직각 그리드 추적(스테이지 속도배수, 지상=LaneConfig.ground_step로 강은 다리 우회 / 박쥐=_flying 물 위 직진+부양), 충돌 판정(1칸 넉백). 메시=일반몹→스프라이트 4종 랜덤(고블린 `gen/goblin/`은 higgsfield 생성 로우폴리 3D를 게임 카메라 부감(~35°) 각도로 렌더한 빌보드 시트, 2×2 호흡 idle, 진행 x부호로 `flip_h`) / 강한적→Boogeyman glb, 폴백=프리미티브
+    Hud.gd               # 목업 HUD: 상단(Guardian/HP바/스코어/BEST/코인) + 하단 영웅카드(포트레이트 `assets/portraits/<id>.png`(higgsfield 생성 로우폴리 카드아트)·없으면 역할아이콘 폴백, 탭=호위 NPC 소환/해제, 카드에 소환/호위 중 표식 → hero_summon_toggled) + 편집(코인 레벨업 + "선택"=활성 영웅 교체 hero_selected) + 스와이프/드래그. OS 이모지→노드 아이콘(Polygon2D 검/하트/지팡이, 드로운 금화)
     WindowFit.gd         # autoload: 데스크톱 창을 9:16으로 리사이즈(모바일/헤드리스 비활성)
-    LogicTests.gd        # GridUtil + LaneConfig + Log/강 + 적·기사 스프라이트 + 물셰이더/MoveGuide + 로스터/보드해시/HUD카드 헤드리스 셀프테스트, Tests.tscn으로 실행(33/33 PASS)
+    LogicTests.gd        # GridUtil + LaneConfig(강 우회 ground_step 포함) + Log/강 + 적·기사 스프라이트 + 물셰이더/MoveGuide + 로스터/보드해시/HUD카드/결과 오버레이 + 코어 전투/성배 피해/익사 라이브 경로 + 세이브 병합 + 레벨 검증자/스폰 물 리젝트 + Spine 확장/스켈레톤 로드 헤드리스 셀프테스트, Tests.tscn으로 실행(75/75 PASS)
 ```
 
 - **autoload 4종**(project.godot 순서): `SaveManager` → `StageState` → `AudioManager` → `WindowFit`. SaveManager를 먼저 둬 AudioManager가 사운드 설정을 읽을 수 있게 한다.
 - **스크래치 폴더 주의**: `Game/scripts/newexperment/`는 2D 에셋 실험용으로 `.gitignore` 처리(게임이 쓰는 오디오는 `Game/audio/`로 편입). 루트 스크린샷도 ignore.
 
-- 화면 흐름: `Title` → `Stage Select`(스테이지 1개) → `Play` → 결과(`ARRIVED!`/`MISSION FAILED`) 패널에서 `RETRY`(같은 판 재시작) 또는 `STAGE SELECT`(선택 화면 복귀). 시작 씬은 `res://Title.tscn`이며, 화면 스크립트는 씬에 UI 자식을 저장하지 않고 `_Ready()`에서 코드로 빌드한다. 메뉴 화면(`Title`/`StageSelect`)은 `Hud`와 동일하게 `CanvasLayer` 루트 아래 중앙 정렬 `Control` 자식을 둔다.
-- 적 스폰: 성배(마차)에서 최소 10칸(링 10~16칸) 떨어진 주위 그리드 레인에 스냅해 생성. 동시 적 수는 `GameManager`가 제한하고, 기본 스폰 간격은 2.5초로 둔다.
+- 화면 흐름: `Title` → `Stage Select`(스테이지 10 — levels.json) → `Play` → **결과 오버레이**(승=`도착!`/패=`임무 실패`, `GameConfig.TEXT_RESULT_*`)에서 **다시 하기**(같은 판 in-place 재시작 `GameManager._restart`) 또는 **스테이지 선택**(`StageSelect.tscn` 복귀). 결과 오버레이는 `Hud`가 코드-빌드하는 풀스크린 딤 배경(`mouse_filter STOP` — 탭이 보드 제스처로 새지 않음) + 중앙 패널(타이틀·요약·버튼 2개, `process_mode ALWAYS`)이며, 버튼이 `retry_pressed`/`menu_pressed`를 emit해 `GameManager`(`:51-52` 연결)로 이어진다. `show_result`가 오버레이를 채우고 표시, `hide_result`가 숨기며 `result_visible`이 실가시성을 반환한다(2026-07-03 구현 — 이전엔 `show_result`가 요약 문자열만 저장하고 `result_visible`이 `false` 하드코딩이라 게임오버가 막다른 길이었다). 시작 씬은 `res://Title.tscn`이며, 화면 스크립트는 씬에 UI 자식을 저장하지 않고 `_Ready()`에서 코드로 빌드한다. 메뉴 화면(`Title`/`StageSelect`)은 `Hud`와 동일하게 `CanvasLayer` 루트 아래 중앙 정렬 `Control` 자식을 둔다.
+- 적 스폰: 성배(마차)에서 최소 10칸(링 10~16칸) 떨어진 주위 그리드 레인에 스냅해 생성. **강(물) 행은 리젝트**(2026-07-03 — 물에서 출발한 지상 적은 `ground_step`의 도하 금지 가드를 우회해 물을 걸어 건너던 버그 방지, 폴백도 비-물 행으로 스캔). 동시 적 수는 `GameManager`가 제한하고, 기본 스폰 간격은 2.5초로 둔다.
 - 입력: Godot `InputMap`에 `move_left/right/up/down`(WASD + 방향키) 정의 → **누름 이벤트로 1타일 hop 트리거**(이동 중에는 입력 버퍼/무시 처리). 모바일은 HUD의 **스와이프/드래그**(짧은 드래그=탭=전진, 긴 드래그=해당 방향)가 같은 4방향 hop을 발생. 화면형 가상 d-pad는 목업 HUD(영웅 카드)와 겹쳐 제거.
 
 ## 6. 카메라 / 아트 (메시 + 프리미티브 + 빌보드)
@@ -130,6 +159,7 @@ Game/
 - 타깃 디스플레이는 모바일 세로형 1080×1920 포트레이트이며, 19칸 폭 보드가 잘리지 않도록 카메라는 keep-width로 둔다.
 - 카메라는 원근 → 직교(orthographic) 투영으로 전환한다. `Size`=직교 가시 폭(`KeepAspect=Width` 기준)이며, 각도/look-ahead 추적은 동일하게 유지한다. (`Size`·각도는 스크린샷 튜닝 대상)
   - **2026-06-27 비주얼 패스**: `Size`를 7→**11**로 넓혀 보드 폭·가장자리 소품·전방 레인을 더 보여준다(`CAMERA_LOOK_AHEAD` 7→8.5, 오프셋 높이 11→12). 게임플레이/입력/액터 로직은 불변.
+  - **2026-06-30 사선 강화**: 탑다운에 가깝던 각도를 더 비스듬히(오블리크) 낮춰 길건너친구식 입체감을 살렸다 — `CAMERA_OFFSET` (0,12,-8.5)→**(0,10.5,-10.5)**, `CAMERA_LOOK_AHEAD` 8.5→**10.5** (부감 ~35°→~27°). 게임플레이/입력/액터 로직은 불변(각도는 `GameConfig`에서 튜닝).
 - 데스크톱 테스트 창은 시작 시 모니터에 맞춰 9:16을 유지한 채 자동 리사이즈하고 중앙 정렬한다(`WindowFit` autoload). 모바일/헤드리스에서는 비활성화한다.
 - 세로 화면용 look-ahead를 적용해 카메라가 포커스보다 +z 앞을 바라보며, 액션은 화면 하단 1/3 근처에 두고 진행 레인이 위쪽으로 길게 차도록 한다.
 - **무드 라이팅**(2026-06-27 도입 → 2026-06-28 강화 → **2026-06-28 톤 완화**): `ProceduralSkyMaterial`
@@ -144,12 +174,24 @@ Game/
   `intensity 1.4`)을 줘 "그림자 쉐이딩"을 보강(forward_plus 전용, gl_compat에선 무시되나 거기선
   실루엣 그림자가 접지를 담당). `CharacterMesh.set_sun_direction()`으로 실제 태양 진행 방향을
   전달해 빌보드 실루엣 그림자가 태양과 같은 방향(좌하단)으로 늘어진다.
+  - **2026-06-30 glb 그림자 일관화(연출 버그 수정)**: glb 적(Boogeyman 등)의 발밑 블롭 그림자가 작은 원판이라
+    몸통 바로 밑에 가려져 "일부 NPC만 그림자가 없는 것처럼" 보이던 버그 수정 — `make_blob_shadow`도 실루엣
+    그림자와 동일하게 태양 수평 방향으로 길쭉하게 드리우고 살짝 오프셋해, 스프라이트 적과 glb 적의 그림자가
+    일관되게 옆으로 읽힌다(라이트 그림자 비의존이라 데스크톱/모바일 동일).
 - 캐릭터는 `glbs/` 복셀 메시, 배경/소품은 프리미티브/빌보드 + 텍스처(점진 교체 중):
   - **2026-06-27 prop 빌보드 패스**: 나무·통나무·성배마차·포탈 4종을 생성형 2D 아트로 교체.
     higgsfield `z_image` 생성 → 배경 제거(투명 PNG) → `scripts/gen/props/{tree,log,cart,portal}.png`.
     `CharacterMesh.build_billboard(tex, world_size, fit)`가 카메라-페이싱 `Sprite3D`(billboard·unshaded·
     `ALPHA_CUT_OPAQUE_PREPASS`·밑면 바닥정렬)를 생성. **텍스처가 없으면 각 prop의 기존 프리미티브로 폴백**(헤드리스/누락 안전).
     포탈은 빌보드 + 상승 파티클 유지(회전 링·맥동 코어 제거), 성배마차는 빌보드 + bob 유지(바퀴 굴림 제거).
+  - **2026-07-02 렌더 레이어링(주인공>통나무) 수정**: 강 밴드가 2칸이라 근접 행 통나무가 깊이상
+    주인공을 가리던 문제를 Crossy Road식으로 해결. 주인공·통나무 빌보드만 blend 큐(`ALPHA_CUT_DISABLED`,
+    깊이 미기록)로 옮기고 `render_priority`로 순서를 준다 — `CharacterMesh.PRIORITY_PLAYER(2)` >
+    `PRIORITY_LOG(0)` > `PRIORITY_SHADOW(-1)`가 단일 기준. 주인공을 실제 깊이로 가려야 하는 것
+    (나무·마차·포탈 = `build_billboard` 기본, **일반몹 스프라이트** = `Enemy._build_sprite`)은
+    `ALPHA_CUT_OPAQUE_PREPASS`로 깊이를 기록하므로 깊이 테스트가 가림을 결정한다 → 근접 행의 적은
+    주인공을 정상 차폐하고, 통나무만 늘 주인공 아래로 그려진다. (`build_billboard` 자체 기본값은
+    여전히 `ALPHA_CUT_OPAQUE_PREPASS`이고, 주인공·통나무 호출부에서만 blend로 덮어쓴다.)
   - 바닥: **레인 타입별 타일**에 절차적 톱다운 텍스처(`gen/map/tiles/`: 잔디/강/흙길/널빤지, seamless)를
     albedo로 입힘. 텍스처가 없으면 기존 플랫 색으로 폴백. 강 중앙 통나무 다리 판자.
     - **2026-06-28 입체화·흐르는 강**: 잔디·흙길 타일을 평면(PlaneMesh)에서 **살짝 솟은 박스**(BoxMesh)로
@@ -157,11 +199,20 @@ Game/
       **함몰**시켜 길이 패인 느낌. 강 타일은 `shaders/water.gdshader`(GLES3-safe spatial, **월드 좌표
       기반**이라 타일 경계가 이어짐) 단일 배치로 **흐르는 물**: 사인 합성 파도 + 포말 크레스트(EMISSION
       → 블룸) + 심/천수 색 믹스. 셰이더 로드 실패 시 평면 색 폴백.
-  - 가장자리 숲/소품: 잔디 레인 좌우 3칸에 나무·덤불·바위·그루터기·상자·배럴·통나무더미를 결정론 배치(단일메시는 MultiMesh). 잔디 위 3색 꽃 산포. 가장자리에 집/대장간(발광 화로)/상점/울타리 랜드마크.
-  - 포탈(골): 끝 행 중앙에 돌기둥 2 + 상인방 + **발광 파란 코어(맥동)** + 회전 발광 링.
+  - 가장자리 숲/소품: 나무·덤불·바위·그루터기·상자·배럴·통나무더미를 결정론 배치(단일메시는 MultiMesh). 잔디 위 데이지 꽃 클러스터 산포. 랜드마크 집/대장간(발광 화로)/상점/울타리.
+    - **2026-07-02 밀도 패스(mokup1 근접)**: 직교 카메라(size=11, KEEP_WIDTH, 중심 x≈9.5)의 가시 열은 **x∈[4,15]** 뿐인데,
+      기존 `edge_cols=[0,1,2,16,17,18]`·랜드마크(x=2/16)가 전부 화면 밖이라 보드가 빈 잔디로 보였다. → **엣지 숲을 가시 여백
+      `[4,5,6,13,14,15]`로 이전**(밀도 그라데이션: 바깥 4/15=나무·통나무더미 촘촘, 안쪽 6/13=낮은 소품만, 중앙 hug-lane x8-10 비움).
+      **랜드마크는 포탈 옆 HQ 마을 군집**(z=27,28: 대장간·집·상점·울타리·통/상자)으로 재배치(숲은 z≤26만 담당해 겹침 방지).
+      신규 지형 디테일 레이어(전부 불투명·MultiMesh·무충돌): 잔디 잔풀 다발+조약돌(`_build_ground_detail`), 강가 젖은 흙 띠+포말
+      라인(`_build_riverbanks`), 흙길 테두리+바퀴자국(`_build_path_detail`). 잔디 틴트를 올리브로 넓히고 군집형 어두운 패치 추가.
+      컬러그레이드 온기↑(saturation 1.14, 태양색↑). 포탈에 파란 OmniLight 스필, 성배에 금빛 OmniLight 맥동. **일반 적 렌더를
+      픽셀 시트 우선으로 복원**(코드가 재활용 Boogeyman glb로 드리프트해 있었음 — 목업의 균일 픽셀아트와 충돌 → `_build_sprite` 우선,
+      진행 x부호로 `flip_h`. 강한 적=Boogeyman glb 유지). GUI/HUD·규칙·레인·충돌 불변. 상세: `260702-mokup1-visual-density/plan.md`.
+  - 포탈(골, **2026-07-02 풀 복셀 재작성**): 빌보드(portal.png) 제거. 복셀 석재 3단 단상(전방 에이프런=계단) + 좌우 계단식 석탑(안 5·밖 3단) + 상인방을 균일 블록으로 조립(톤 3종+이끼, `_stone_tone`=`_hash2` 결정론, MultiMesh 배칭). 코어는 `shaders/portal.gdshader`(GLES3-safe 극좌표 나선 소용돌이 EMISSION, 로드 실패 시 발광 프리미티브 폴백) + 회전 발광 링 + OmniLight 스필 + 상승 motes.
   - 성배마차: 판자 짐칸(바닥+측면+앞뒤보드) + 화물 상자 + 천막(후프 살 3) + 바퀴 4(타이어+허브+살, 굴림) + 받침 위 발광 금색 성배(맥동) + 위아래 bob.
   - 포탈(골): 석재 단상+계단 + 블록 4단 기둥 + 상인방 + 발광 코어/회전 링 + 상승 푸른 입자 + 양옆 바위 장식.
-    **호위 동행 NPC(소환식, 2026-06-29 변경)**: 게임 시작 시 마차 주변엔 **아무도 없다**. 하단 HUD 영웅 카드(라비/소희/아론)를 탭하면 그 영웅 glb가 마차 옆 고정 슬롯(좌/우/뒤, `ESCORT_SLOTS`)에 소환되어 함께 전진한다(코스메틱, Idle/Walk 애니, 발밑 블롭 그림자). **소환 연출**: 0에서 솟는 스케일-인(TRANS_BACK 오버슈트) + 영웅색 발광 플래시 + 상승 반짝임 파티클 + `power_up` 사운드. 카드를 다시 탭하면 축소되며 거둔다. `GameManager._toggle_escort`/`_summon_escort`/`_dismiss_escort`가 처리하고, `_escorts` dict로 추적해 HUD 카드 하이라이트(소환/호위 중)와 동기화한다. (이전: 비선택 영웅 2명 + Crow 자동 상시 동행 → 시작 시 비고 카드 소환식으로 교체.)
+    **호위 동행 NPC(소환식, 2026-06-29 변경)**: 게임 시작 시 마차 주변엔 **아무도 없다**. 하단 HUD 영웅 카드(라비/소희/아론)를 탭하면 그 영웅 glb가 마차 옆 고정 슬롯(좌/우/뒤, `ESCORT_SLOTS`)에 소환되어 함께 전진한다(코스메틱, Idle/Walk 애니, 발밑 블롭 그림자). **소환 연출**: 0에서 솟는 스케일-인(TRANS_BACK 오버슈트) + 영웅색 발광 플래시 + 상승 반짝임 파티클 + `power_up` 사운드. 카드를 다시 탭하면 축소되며 거둔다(거둠 `swipe` 사운드 — 소환 `power_up`과 대칭, 탭 `button`과 중복 없음). `GameManager._toggle_escort`/`_summon_escort`/`_dismiss_escort`가 처리하고, `_escorts` dict로 추적해 HUD 카드 하이라이트(소환/호위 중)와 동기화한다. (이전: 비선택 영웅 2명 + Crow 자동 상시 동행 → 시작 시 비고 카드 소환식으로 교체.)
   - 통나무: x축으로 눕힌 갈색 원기둥(+밝은 결 스트라이프), 강 레인을 따라 드리프트.
   - 용사: **흰머리 기사 4방향 빌보드 스프라이트**(레퍼런스 아트의 파란 망토·검 치비 기사) —
     `gen/hero/knight_{front,back,left,right}.png`를 `CharacterMesh.build_billboard(front, 1.6)`로
@@ -186,9 +237,12 @@ Game/
     (`a≈0.62`, unshaded·깊이 미기록). 둘 다 Player 루트의 자식이라 hop/스쿼시와 무관하게 바닥에 머문다.
     **모든 캐릭터에 적용**: 주인공(실루엣)·동행 glb(블롭)·일반몹 스프라이트(실루엣, 프레임 동기화)·
     Boogeyman/프리미티브 적(블롭)·성배마차(실루엣, bob과 독립)·가장자리 나무 빌보드(실루엣).
-  - 적: **일반 몬스터(잡몹)는 스프라이트 4종 중 랜덤**(sprite-forge `gen/{goblin,slime,skeleton,bat}/`,
-    빌보드 2x2 idle) — 잡몹마다 종류가 달라 변화를 준다. **강한 적은 `Boogeyman 01.glb`**(크고 느림, 3D 메시,
-    이동 방향 회전 + 기절 흔들림). 둘 다 없으면 프리미티브 박스 폴백.
+  - 적(**2026-07-02 종 단위 선택으로 재편**): 일반 몬스터는 `Enemy.SPECIES`(goblin/slime/skeleton/bat)에서
+    종을 랜덤으로 고른 뒤, **그 종의 glb가 `glbs/`에 있으면 3D**(이동 방향 회전 + 절차 bob), 없으면 그 종의
+    픽셀 시트(빌보드 2x2 idle)로 렌더한다 — 현재 **goblin은 절차 복셀 `goblin.glb`**(`tools/build_goblin_glb.gd`가
+    GLTF export로 생성, AI 생성물로 파일 교체 가능), 나머지 종은 시트라 다양성이 유지된다. **강한 적은
+    `Boogeyman 01.glb`**(크고 느림, 3D 메시, 이동 방향 회전 + 기절 흔들림). 종 에셋이 전무하면 Boogeyman
+    재활용/프리미티브 박스 폴백.
 
 ## 7. 실시간 루프
 
@@ -203,7 +257,7 @@ Game/
 - **영웅 카드 스왑/편집** — 카드 탭=활성 영웅 라이브 교체(Player 메시+동행 재구성). 편집=누적 코인으로 영웅 레벨업.
 - **다중 스테이지** — `StageState`(3스테이지, 난이도=스폰압박). StageSelect에서 클리어 시 다음 스테이지 해금.
 - **성능** — Board 바닥 타일 570개를 머티리얼별 MultiMesh로 배칭(드로우콜 ~7), 덤불/바위도 MultiMesh.
-- **타이틀/메뉴 연출** — `MenuUI` 공용 스타일(그라데이션 배경·라운드 패널·아웃라인). 게임명 "길건너 용사들", 사운드 토글.
+- **타이틀/메뉴 연출** — `MenuUI` 공용 스타일(그라데이션 배경·라운드 패널·아웃라인). 게임명 **"길건너용사들"**(영문 **"Crossy Heroes"**) + 부제 **"메그러스스토리"**(영문 **"Magrous Story"** = Android 라벨)(2026-07-02 공식 확정 — 이전 표기 "길건너 용사들"/"GRAIL ESCORT"에서 교체. Nordic/Grail Escort는 내부 코드명), 사운드 토글.
 - **익사/통나무 손맛** — 첨벙 물 파티클 + 사운드, 통나무 bob, 레인당 통나무 4개 균등 분포.
 - **death FX** — 발광 폭발 플래시 + 발광 파편 버스트(외부 에셋 무의존, voxel 톤 유지).
 - **Android export** — 헤드리스 `--export-debug "Android"` → `Game/build/nordic.apk` 정상 생성(exit 0). 경고: 프로젝트 아이콘 미설정(비치명적).
@@ -212,7 +266,7 @@ Game/
 - **`mokup1.png` 비주얼 고퀄리티 패스(2026-06-28, Godot 엔진 전용)** — 외부 생성 없이 Godot 노드/셰이더/리소스만으로:
   흐르는 강 셰이더(`shaders/water.gdshader`), 잔디·흙길 타일 박스 입체화(솟음/함몰), 라이팅 강화(채도·블룸 + 채움광),
   발밑 블롭 그림자, 이동 가이드 reticle(`MoveGuide.gd`), 숲·꽃 밀도 상향. **L/R 스프라이트 반전 버그 수정**
-  (`knight_left/right.png` 콘텐츠 스왑). `LogicTests`에 `water-shader-loads`·`moveguide-builds` 추가(33/33 PASS).
+  (`knight_left/right.png` 콘텐츠 스왑). `LogicTests`에 `water-shader-loads`·`moveguide-builds` 추가(당시 33개 → 현재 43/43 PASS).
   계획서: `260628-mokup1-visual-upgrade/plan.md`.
 - **날씨 톤 완화 + 실루엣 그림자(2026-06-28)** — 과하게 쨍한 라이팅을 자연스러운 오후 햇살로 낮추고
   (채도·노출·블룸·앰비언트↓, 태양광 1.0, SSAO 접지 음영 추가), **모든 캐릭터에 그림자 부여**:
@@ -229,19 +283,20 @@ Game/
   처치 폭발·익사 첨벙 이펙트의 Mesh/Material을 `_build_fx_resources()`에서 1회 생성·재사용(전투 중 할당·셰이더 스파이크 제거).
 
 **여전히 범위 밖 / 남은 과제:**
-- 에셋 주의: `Game/scripts/glbs/`의 `*_N.png`(개당 ~100~200B, 약 2232개)는 **glTF가 추출한 머티리얼 팔레트 텍스처**로,
+- 에셋 주의: `Game/scripts/glbs/`의 `*_N.png`(개당 ~100~200B, 약 1042개 — 260704에 미사용 Crow/Healer 01 glb를 사이드카째 제거)는 **glTF가 추출한 머티리얼 팔레트 텍스처**로,
   임포트된 GLB 메시의 `StandardMaterial3D.albedo_texture`가 `res://scripts/glbs/<name>_N.png`로 **실제 참조**한다(복셀 파츠별 색).
   → **삭제 금지**(지우면 머티리얼 색이 깨짐). LFS는 `.glb` 원본만, 작은 PNG는 일반 추적.
 - 성배마차/숲(나무)/포탈/통나무는 아직 프리미티브 placeholder — 실제 lowpoly/스프라이트 에셋 교체는 후속(에셋 생성 파이프라인 필요).
-- glb 캐릭터 LOD/메시 병합(동시 표시가 많을 때). 동료 표시는 `GameManager._spawn_companions`로 토글 가능.
+- glb 캐릭터 LOD/메시 병합(동시 표시가 많을 때). 호위 동행 소환/해제는 `GameManager._toggle_escort`/`_summon_escort`/`_dismiss_escort`로 처리(카드 탭 토글).
 - 프로젝트 아이콘, 사운드 볼륨 슬라이더 UI, 영웅 능력차(현재 레벨은 숫자만, 스탯 미연동).
 
 ## 9. 검증 환경 (참고)
 
 - 엔진 **Godot 4.7** (`4.7.stable.mono`). GDScript 프로젝트라 **.NET / DOTNET_ROOT 불필요**(mono 빌드라도 C# 없이 구동).
-- 헤드리스 셀프테스트 `Tests.tscn` **33/33 PASS** 확인됨(GridUtil + LaneConfig + Log/강 + 적·기사 스프라이트
-  + 물셰이더 로드 + MoveGuide 빌드 + 로스터 데이터 + 보드해시 결정성 + HUD 카드 생성,
-  `godot --headless --path Game res://Tests.tscn`).
+- 헤드리스 셀프테스트 `Tests.tscn` **75/75 PASS** 확인됨(260704, GridUtil + LaneConfig(강 우회 ground_step +
+  **파괴 다리** 5종) + Log/강 + 물 익사→직전 땅 넉백 + 적·기사 스프라이트 + **goblin-glb-builds** + 물/**포탈**
+  셰이더 로드 + MoveGuide 빌드 + 로스터 데이터 + 보드해시 결정성 + HUD 카드 + escort 전투 + gesture/spawn-fallback
+  등, `godot --headless --path Game res://Tests.tscn`).
 - 메인 게임 헤드리스 구동 정상 확인됨(`godot --headless --path Game res://Main.tscn --quit-after 400`, exit 0, 스크립트/파스 에러 0). Title/StageSelect도 에러 0.
 - 신규 class_name(`MenuUI`/`MoveGuide`) 추가 시 글로벌 클래스 캐시가 비면 파스 에러가 날 수 있으니 단일 씬 헤드리스 실행 전에 `godot --headless --path Game --import`로 캐시를 갱신한다.
 - 비주얼/손맛(레인·강·포탈·마차·HUD·사운드)은 에디터 F5로 확인.

@@ -3,15 +3,16 @@ extends Node3D
 
 signal reached_goal
 signal died
-signal health_changed(hp: int, max_hp: int)
+signal health_changed(hp: float, max_hp: int)
 
 var cx: int = GridUtil.COLS / 2
 var max_hp: int = 5
-var hp: int = 0
+var hp: float = 0.0   # 소수 HP — 물 익사 점진 드레인이 바를 부드럽게 깎게 한다(적 피격은 1.0씩).
 var _invincible: float = 0.0
 var _body: Node3D            # bob/무적 깜빡임 대상 (마차 전체)
 var _wheels: Array[Node3D] = []
 var _grail_glow: StandardMaterial3D
+var _grail_light: OmniLight3D
 
 const FORWARD_SPEED: float = GridUtil.TILE_SIZE / 1.5  # 0.667 u/s
 
@@ -38,6 +39,15 @@ func _build_visual() -> void:
 	var sprite := CharacterMesh.build_billboard("res://scripts/gen/props/cart.png", 1.7)
 	if sprite != null:
 		_body.add_child(sprite)
+		# 성배가 금빛으로 은은히 맥동한다 — 호위의 초점. Headless dummy renderer는
+		# OmniLight RID를 만들지 못해 스모크 테스트에서 렌더링 에러를 내므로 건너뛴다.
+		if DisplayServer.get_name() != "headless":
+			_grail_light = OmniLight3D.new()
+			_grail_light.position = Vector3(0.12, 1.0, 0)
+			_grail_light.light_color = Color(1.0, 0.82, 0.35)
+			_grail_light.light_energy = 1.4
+			_grail_light.omni_range = 2.4
+			_body.add_child(_grail_light)
 		# 바닥 실루엣 그림자: self(루트) 자식 → bob/무적깜빡임과 무관하게 접지를 유지.
 		var shadow := CharacterMesh.make_sprite_shadow(sprite.texture, 1.7)
 		if shadow != null:
@@ -178,9 +188,12 @@ func _process(delta: float) -> void:
 	for w in _wheels:
 		w.rotate_x(spin)
 
-	# 성배 은은한 맥동.
-	if _grail_glow != null:
-		_grail_glow.emission_energy_multiplier = 1.6 + sin(Time.get_ticks_msec() / 250.0) * 0.4
+	# 성배 은은한 맥동. Headless에서는 렌더 리소스 갱신이 필요 없고 dummy renderer 에러를 낸다.
+	if DisplayServer.get_name() != "headless":
+		if _grail_glow != null:
+			_grail_glow.emission_energy_multiplier = 1.6 + sin(Time.get_ticks_msec() / 250.0) * 0.4
+		if _grail_light != null:
+			_grail_light.light_energy = 1.4 + sin(Time.get_ticks_msec() / 250.0) * 0.4
 
 	# 무적 깜빡임
 	if _invincible > 0.0:
@@ -197,12 +210,22 @@ func _process(delta: float) -> void:
 	position += Vector3(0, 0, FORWARD_SPEED * delta)
 
 func take_damage() -> bool:
-	# 실제로 피해를 입혔으면 true, 무적이라 무시했으면 false.
+	# 적 피격: 1.0포인트 깎고 1초 무적. 실제로 피해를 입혔으면 true, 무적이라 무시했으면 false.
 	if _invincible > 0.0:
 		return false
-	hp -= 1
+	hp = maxf(0.0, hp - 1.0)
 	_invincible = 1.0
 	health_changed.emit(hp, max_hp)
-	if hp <= 0:
+	if hp <= 0.0:
+		died.emit()
+	return true
+
+# 물 익사 점진 피해(무적과 무관, 매 프레임 amount만큼 부드럽게 깎임). 실제로 깎였으면 true.
+func drain(amount: float) -> bool:
+	if hp <= 0.0 or amount <= 0.0:
+		return false
+	hp = maxf(0.0, hp - amount)
+	health_changed.emit(hp, max_hp)
+	if hp <= 0.0:
 		died.emit()
 	return true

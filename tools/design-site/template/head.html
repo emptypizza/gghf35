@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>길건너용사들 — 메그러스스토리 · 게임 기획 매뉴얼</title>
+<meta name="description" content="길건너용사들(부제: 메그러스스토리) 게임 기획 매뉴얼 — Godot 4.7 GDScript 실시간 그리드 호위 게임의 설계·기획 문서. 내부 코드명 Nordic / Grail Escort.">
+<meta name="robots" content="noindex">
+<style>
+:root{--bg:#0f1117;--panel:#171a23;--panel2:#1e222e;--ink:#e8ecf4;--muted:#9aa3b4;
+--accent:#ffce5c;--accent2:#5cc2ff;--line:#2a2f3d;--code:#11141c}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);
+font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI",Roboto,"Noto Sans KR",sans-serif;
+line-height:1.7;font-size:16px}
+a{color:var(--accent2);text-decoration:none}
+a:hover{text-decoration:underline}
+header.hero{position:relative;padding:54px 24px 40px;text-align:center;
+background:radial-gradient(900px 380px at 50% -40%,#243049 0%,#0f1117 70%);border-bottom:1px solid var(--line)}
+header.hero h1{margin:0 0 6px;font-size:34px;letter-spacing:-.5px}
+header.hero .sub{color:var(--muted);font-size:15px;margin-bottom:22px}
+header.hero .badges{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+.badge{background:var(--panel2);border:1px solid var(--line);color:var(--muted);
+padding:4px 11px;border-radius:999px;font-size:12.5px}
+.hero-art{max-width:520px;width:100%;border-radius:14px;border:1px solid var(--line);
+margin:8px auto 0;display:block;box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.layout{display:grid;grid-template-columns:262px minmax(0,1fr);gap:0;max-width:1180px;margin:0 auto}
+nav.side{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;
+padding:26px 16px;border-right:1px solid var(--line);background:var(--panel)}
+nav.side .nt{color:var(--muted);font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;
+margin:18px 8px 8px}
+nav.side a{display:block;color:var(--ink);padding:8px 11px;border-radius:9px;font-size:14px;margin:2px 0}
+nav.side a:hover{background:var(--panel2);text-decoration:none}
+nav.side a.sub{padding:4px 11px 4px 24px;font-size:12.5px;color:var(--muted)}
+main{padding:34px 30px 80px;min-width:0}
+section.doc{margin:0 0 30px;padding:26px 28px;background:var(--panel);
+border:1px solid var(--line);border-radius:14px}
+section.doc>h1:first-child,section.doc>h2:first-child{margin-top:0}
+.doc h1{font-size:25px;border-bottom:1px solid var(--line);padding-bottom:10px;margin:34px 0 16px}
+.doc h2{font-size:20px;margin:30px 0 12px;color:#fff}
+.doc h3{font-size:16.5px;margin:22px 0 10px;color:var(--accent)}
+.doc h4{font-size:15px;margin:18px 0 8px;color:var(--muted)}
+.doc p,.doc li{color:#d7dded}
+.doc blockquote{margin:14px 0;padding:10px 16px;border-left:3px solid var(--accent);
+background:var(--panel2);border-radius:0 9px 9px 0;color:#c8cfde}
+.doc code{background:var(--code);border:1px solid var(--line);border-radius:5px;
+padding:1.5px 5px;font-size:13px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.doc pre{background:var(--code);border:1px solid var(--line);border-radius:10px;
+padding:14px 16px;overflow:auto;font-size:12.7px;line-height:1.55}
+.doc pre code{background:none;border:0;padding:0}
+.doc table{border-collapse:collapse;width:100%;margin:14px 0;font-size:14px;display:block;overflow:auto}
+.doc th,.doc td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}
+.doc th{background:var(--panel2)}
+.doc .notice{background:var(--panel2);border:1px solid var(--accent);border-radius:9px;padding:10px 14px;font-size:13.5px}
+.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin-top:8px}
+.gallery figure{margin:0;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px}
+.gallery img{width:100%;border-radius:8px;display:block}
+.gallery figcaption{color:var(--muted);font-size:12.5px;margin-top:8px;text-align:center}
+footer{border-top:1px solid var(--line);color:var(--muted);text-align:center;
+padding:26px 16px;font-size:13px}
+:target,[id]{scroll-margin-top:12px}
+@media(max-width:860px){.layout{grid-template-columns:1fr}
+nav.side{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}
+main{padding:22px 16px 60px}}
+</style>
+</head>
+<body>
+<header class="hero">
+  <h1>길건너용사들</h1>
+  <div class="sub">메그러스스토리 · Crossy Heroes — Magrous Story · 게임 기획 매뉴얼</div>
+  <img class="hero-art" src="assets/mokup1.jpg" alt="길건너용사들 인게임 목업">
+  <div class="badges">
+    <span class="badge">Godot 4.7 · GDScript · 3D</span>
+    <span class="badge">실시간 그리드 호위</span>
+    <span class="badge">Crossy-Road 레인</span>
+    <span class="badge">Android: Magrous Story</span>
+  </div>
+</header>
+<div class="layout">
