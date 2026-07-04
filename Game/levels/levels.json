@@ -14,8 +14,8 @@
 	  "spawn_interval": 2.45,
 	  "max_enemies": 6,
 	  "strong_chance": 0.14,
-	  "enemy_speed_mul": 1.05,
-	  "broken_bridges": []
+	  "enemy_speed_mul": 1.08,
+	  "broken_bridges": [6, 7]
 	},
 	{
 	  "name": "마룡의 행렬",
@@ -23,7 +23,7 @@
 	  "max_enemies": 7,
 	  "strong_chance": 0.22,
 	  "enemy_speed_mul": 1.13,
-	  "broken_bridges": []
+	  "broken_bridges": [7, 17]
 	},
 	{
 	  "name": "안개 낀 여울",
