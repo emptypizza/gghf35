@@ -112,6 +112,8 @@ static func build(glb_path: String, target_height: float, idle_names: Array = DE
 # 밑면이 바닥(y=0)에 닿도록 position.y 자동 설정(호출부가 덮어쓸 수 있음).
 # 텍스처 없으면 null 반환 → 호출부가 프리미티브로 폴백.
 static func build_billboard(tex_path: String, world_size: float, fit: String = "height") -> Sprite3D:
+	if DisplayServer.get_name() == "headless":
+		return null
 	var tex := _load_billboard_texture(tex_path)
 	if tex == null:
 		return null
@@ -163,6 +165,8 @@ static func _blob_texture() -> Texture2D:
 # 호출부가 캐릭터의 루트(hop/scale 안 받는 노드)에 add_child 해야 그림자가 바닥에 머문다.
 static func make_blob_shadow(radius: float = 0.42) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
+	if DisplayServer.get_name() == "headless":
+		return mi
 	var q := PlaneMesh.new()      # PlaneMesh 기본 법선 +Y → 바닥에 평평. size=(폭 X, 길이 Z).
 	q.size = Vector2(radius * 2.0, radius * 2.6)  # 태양 방향으로 길쭉하게(원근감 + 몸통 밑 가림 방지).
 	mi.mesh = q
@@ -193,7 +197,7 @@ static func make_blob_shadow(radius: float = 0.42) -> MeshInstance3D:
 # 호출부는 캐릭터 루트(hop/스쿼시를 안 받는 노드)에 add_child 해야 바닥에 머문다.
 # 시트 그림자는 반환된 Sprite3D.frame을 캐릭터 프레임과 함께 갱신한다.
 static func make_sprite_shadow(tex: Texture2D, world_size: float, fit: String = "height", hframes: int = 1, vframes: int = 1) -> Sprite3D:
-	if tex == null:
+	if tex == null or DisplayServer.get_name() == "headless":
 		return null
 	var hf := maxi(hframes, 1)
 	var vf := maxi(vframes, 1)

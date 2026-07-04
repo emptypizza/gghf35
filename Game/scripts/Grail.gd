@@ -39,13 +39,15 @@ func _build_visual() -> void:
 	var sprite := CharacterMesh.build_billboard("res://scripts/gen/props/cart.png", 1.7)
 	if sprite != null:
 		_body.add_child(sprite)
-		# 성배가 금빛으로 은은히 맥동한다 — 호위의 초점. OmniLight는 gl_compatibility 안전.
-		_grail_light = OmniLight3D.new()
-		_grail_light.position = Vector3(0.12, 1.0, 0)
-		_grail_light.light_color = Color(1.0, 0.82, 0.35)
-		_grail_light.light_energy = 1.4
-		_grail_light.omni_range = 2.4
-		_body.add_child(_grail_light)
+		# 성배가 금빛으로 은은히 맥동한다 — 호위의 초점. Headless dummy renderer는
+		# OmniLight RID를 만들지 못해 스모크 테스트에서 렌더링 에러를 내므로 건너뛴다.
+		if DisplayServer.get_name() != "headless":
+			_grail_light = OmniLight3D.new()
+			_grail_light.position = Vector3(0.12, 1.0, 0)
+			_grail_light.light_color = Color(1.0, 0.82, 0.35)
+			_grail_light.light_energy = 1.4
+			_grail_light.omni_range = 2.4
+			_body.add_child(_grail_light)
 		# 바닥 실루엣 그림자: self(루트) 자식 → bob/무적깜빡임과 무관하게 접지를 유지.
 		var shadow := CharacterMesh.make_sprite_shadow(sprite.texture, 1.7)
 		if shadow != null:
@@ -186,11 +188,12 @@ func _process(delta: float) -> void:
 	for w in _wheels:
 		w.rotate_x(spin)
 
-	# 성배 은은한 맥동.
-	if _grail_glow != null:
-		_grail_glow.emission_energy_multiplier = 1.6 + sin(Time.get_ticks_msec() / 250.0) * 0.4
-	if _grail_light != null:
-		_grail_light.light_energy = 1.4 + sin(Time.get_ticks_msec() / 250.0) * 0.4
+	# 성배 은은한 맥동. Headless에서는 렌더 리소스 갱신이 필요 없고 dummy renderer 에러를 낸다.
+	if DisplayServer.get_name() != "headless":
+		if _grail_glow != null:
+			_grail_glow.emission_energy_multiplier = 1.6 + sin(Time.get_ticks_msec() / 250.0) * 0.4
+		if _grail_light != null:
+			_grail_light.light_energy = 1.4 + sin(Time.get_ticks_msec() / 250.0) * 0.4
 
 	# 무적 깜빡임
 	if _invincible > 0.0:

@@ -66,6 +66,8 @@ func _ready() -> void:
 # 헤드리스/툴 체크아웃에서도 안전하다. (플레이어는 보통 빌보드라 glb를 안 쓰지만, glb 폴백을
 # 타더라도 _spawn_actors가 먼저 load하며 캐시를 채우므로 여기서 중복 로드하지 않는다.)
 func _warm_character_meshes() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
 	var warm_paths: Array = []
 	for hero in HeroRoster.all():
 		warm_paths.append(hero.glb)
