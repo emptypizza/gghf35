@@ -22,7 +22,7 @@ var _bob := false            # 정적 glb(애니 없음)일 때만 절차적 bob
 var _base_y := 0.0           # glb 몸통 기준 높이(비행 적은 띄움). bob는 이 값 주위로 진동.
 
 # 적 메시 우선순위(일반 몹): ① 몬스터 glb(있으면) → ② 스프라이트 시트 → ③ 프리미티브 박스.
-# 강한 적은 Boogeyman glb(크고 느림). (Crow glb는 GameManager에서 마차 호위 동료로 사용)
+# 강한 적은 Boogeyman glb(크고 느림).
 const ENEMY_STRONG_GLB := "res://scripts/glbs/Boogeyman 01.glb"
 const STRONG_HEIGHT := 1.6
 const MODEL_YAW_OFFSET := PI
@@ -41,8 +41,8 @@ const SPECIES := [
 const FLYING_GLB_Y := 1.0  # 비행 glb 몸통 기준 높이(그림자는 지면 유지 → 부양감).
 
 # 재활용 폴백: AI 몬스터 glb가 아직 없을 때 지상 잡몹은 보유 Boogeyman glb를 작게 써서 "방향별 3D"를
-# 지금 당장 만족시킨다(강한 적 1.6보다 작은 1.1 → 강·약 구분 유지). Crow=동료, Warrior=주인공,
-# Wizard/Healer=영웅이라 적으로 재활용 시 혼동 → Boogeyman만 안전. AI glb가 glbs/에 들어오면
+# 지금 당장 만족시킨다(강한 적 1.6보다 작은 1.1 → 강·약 구분 유지). Warrior=주인공,
+# Wizard=영웅이라 적으로 재활용 시 혼동 → Boogeyman만 안전. AI glb가 glbs/에 들어오면
 # NORMAL_GLBS 분기가 우선이라 자동으로 그쪽으로 업그레이드된다.
 const REUSE_GROUND_GLB := "res://scripts/glbs/Boogeyman 01.glb"
 const REUSE_GROUND_HEIGHT := 1.1

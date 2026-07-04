@@ -283,7 +283,7 @@ Game/
   처치 폭발·익사 첨벙 이펙트의 Mesh/Material을 `_build_fx_resources()`에서 1회 생성·재사용(전투 중 할당·셰이더 스파이크 제거).
 
 **여전히 범위 밖 / 남은 과제:**
-- 에셋 주의: `Game/scripts/glbs/`의 `*_N.png`(개당 ~100~200B, 약 2232개)는 **glTF가 추출한 머티리얼 팔레트 텍스처**로,
+- 에셋 주의: `Game/scripts/glbs/`의 `*_N.png`(개당 ~100~200B, 약 1042개 — 260704에 미사용 Crow/Healer 01 glb를 사이드카째 제거)는 **glTF가 추출한 머티리얼 팔레트 텍스처**로,
   임포트된 GLB 메시의 `StandardMaterial3D.albedo_texture`가 `res://scripts/glbs/<name>_N.png`로 **실제 참조**한다(복셀 파츠별 색).
   → **삭제 금지**(지우면 머티리얼 색이 깨짐). LFS는 `.glb` 원본만, 작은 PNG는 일반 추적.
 - 성배마차/숲(나무)/포탈/통나무는 아직 프리미티브 placeholder — 실제 lowpoly/스프라이트 에셋 교체는 후속(에셋 생성 파이프라인 필요).
@@ -293,7 +293,7 @@ Game/
 ## 9. 검증 환경 (참고)
 
 - 엔진 **Godot 4.7** (`4.7.stable.mono`). GDScript 프로젝트라 **.NET / DOTNET_ROOT 불필요**(mono 빌드라도 C# 없이 구동).
-- 헤드리스 셀프테스트 `Tests.tscn` **53/53 PASS** 확인됨(GridUtil + LaneConfig(강 우회 ground_step +
+- 헤드리스 셀프테스트 `Tests.tscn` **75/75 PASS** 확인됨(260704, GridUtil + LaneConfig(강 우회 ground_step +
   **파괴 다리** 5종) + Log/강 + 물 익사→직전 땅 넉백 + 적·기사 스프라이트 + **goblin-glb-builds** + 물/**포탈**
   셰이더 로드 + MoveGuide 빌드 + 로스터 데이터 + 보드해시 결정성 + HUD 카드 + escort 전투 + gesture/spawn-fallback
   등, `godot --headless --path Game res://Tests.tscn`).

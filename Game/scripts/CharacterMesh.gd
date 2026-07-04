@@ -23,10 +23,8 @@ const PRIORITY_SHADOW := -1
 
 const NATIVE_HEIGHT := {
 	"res://scripts/glbs/Warrior 01.glb": 48.2,
-	"res://scripts/glbs/Healer 01.glb": 48.4,
 	"res://scripts/glbs/Wizard 01.glb": 48.2,
 	"res://assets/Gatpa.glb": 44.04,
-	"res://scripts/glbs/Crow.glb": 43.7,
 	"res://scripts/glbs/Boogeyman 01.glb": 113.1,
 	"res://scripts/Test Ch.glb": 41.3,
 	"res://scripts/glbs/goblin.glb": 0.96,  # 절차 복셀(build_goblin_glb.gd), export 시 AABB 실측.

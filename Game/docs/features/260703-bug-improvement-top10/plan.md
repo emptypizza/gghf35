@@ -24,7 +24,7 @@ HUD 3카드 복원, ONIGIRL/spine 반입, 테스트 43→57)을 반영한 **갱�
 | 1 | `4849a59` | 결과 오버레이(다시 하기/스테이지 선택) |
 | 2 | `4849a59` | 프레임 상태 재검사 + 홉/소환 게이트 |
 | 3 | `e616a6f` | 타입 안전 병합 + 원자 쓰기 + 라이프사이클 commit |
-| 4 | `78a983b` | exclude_filter + shadow mesh off + .uid 커밋. ※죽은 glb 파일 삭제는 사용자 확인 대기 |
+| 4 | `78a983b` | exclude_filter + shadow mesh off + .uid 커밋. 죽은 glb 3개(Crow×2·Healer 01, ~327MB)는 07-04 사용자 승인 후 사이드카 PNG·죽은 참조와 함께 삭제 완료 |
 | 5 | `2ce3ba3` | CharacterMesh threaded warm+캐시 (콜드 330ms→웜 ~1ms) |
 | 6 | `c3ba4fc` | 첫 터치 index 래치 |
 | 7 | `0fbf84c` | 전투/성배/익사 테스트 7건 |
