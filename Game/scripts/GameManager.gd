@@ -66,7 +66,7 @@ func _ready() -> void:
 
 	_spawn_actors()
 	_cam_dir.snap(_camera, _grail, _player)
-	_cam_dir.play_intro(true)  # 첫 진입: 풀 확립샷(시점이 잡히는 리빌)
+	_cam_dir.play_intro(_camera, true)  # 첫 진입: 풀 확립샷(시점이 잡히는 리빌)
 	_warm_character_meshes()
 
 # 큰 캐릭터 glb를 백그라운드 스레드 로드로 예열한다 → 첫 영웅 카드 탭(호위 소환)·첫 강한 적 스폰
@@ -534,6 +534,7 @@ func _on_win() -> void:
 	_finalize_run()
 	_cam_dir.play_victory()          # 도착 무빙: 성배로 push-in + 살짝 요
 	_show_letterbox()                # 시네마틱 레터박스 인
+	_hud.set_can_pause(false)        # 게임오버 후 일시정지 불가(소프트락 근본 차단 + 레터박스 밑 클릭 방지)
 	_freeze_actors()
 	# 카메라 무빙을 보여준 뒤 결과 오버레이를 띄운다.
 	_defer_result(GameConfig.TEXT_RESULT_WIN, Color(0.3, 0.8, 0.3), GameConfig.CAMERA_VICTORY_HOLD)
@@ -547,6 +548,7 @@ func _on_lose() -> void:
 	_finalize_run()
 	_cam_dir.play_defeat()           # 패배 무빙: 느린 push-in + 하강 틸트
 	_show_letterbox()                # 시네마틱 레터박스 인
+	_hud.set_can_pause(false)        # 게임오버 후 일시정지 불가(소프트락 근본 차단 + 레터박스 밑 클릭 방지)
 	_freeze_actors()
 	_defer_result(GameConfig.TEXT_RESULT_LOSE, Color(1, 0.24, 0), GameConfig.CAMERA_DEFEAT_HOLD)
 
@@ -575,11 +577,8 @@ func _make_bar(preset: int) -> ColorRect:
 	var bar := ColorRect.new()
 	bar.color = Color(0, 0, 0, 1)
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE  # 입력을 막지 않는다(결과 버튼은 아래 HUD).
+	# 프리셋이 이미 관련 오프셋을 0으로 둔다(min-size 0) → 바 높이는 _animate_letterbox가 트윈으로 키운다.
 	bar.set_anchors_and_offsets_preset(preset)
-	if preset == Control.PRESET_TOP_WIDE:
-		bar.offset_bottom = 0.0  # 위 바: 아래로 자란다
-	else:
-		bar.offset_top = 0.0     # 아래 바: 위로 자란다
 	return bar
 
 func _show_letterbox() -> void:
@@ -635,6 +634,7 @@ func _restart() -> void:
 	_coins = 0
 	AudioManager.play_bgm("gameplay")
 	_hud.reset_pause()  # 게임오버 창에서 일시정지한 채 "다시"를 눌러도 새 게임이 멈춘 채 시작되지 않게
+	_hud.set_can_pause(true)  # 새 게임: 일시정지 다시 허용(+버튼 표시)
 	_hide_letterbox()   # 레터박스 아웃(재시작)
 	_hud.hide_result()
 	_hud.set_coins(0)
@@ -643,4 +643,4 @@ func _restart() -> void:
 
 	# Snap the camera onto the freshly reset actors (resets shake/zoom/mode) + short intro settle.
 	_cam_dir.snap(_camera, _grail, _player)
-	_cam_dir.play_intro(false)
+	_cam_dir.play_intro(_camera, false)

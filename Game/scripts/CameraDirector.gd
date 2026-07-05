@@ -20,13 +20,14 @@ var _zoom: float = 0.0                     # 줌 킥(음수=push-in), 0으로 �
 var _time: float = 0.0
 var _ready: bool = false                   # snap으로 초기 포즈가 잡혔는지
 var _intro_t: float = 0.0                  # 인트로 확립샷 남은 시간(>0이면 느린 이징)
+var _victory_off: Vector3 = Vector3.ZERO   # 승리 무빙 yaw 오프셋(상수 → play_victory에서 1회 계산·캐시)
 
 func setup(camera: Camera3D) -> void:
 	CameraRig.setup(camera)
 
 # 프레시 액터에 카메라를 하드-컷으로 앉히고 모든 연출 상태를 리셋한다(재시작 시 스테일 방지).
 func snap(camera: Camera3D, grail: Grail, player: Player) -> void:
-	if camera == null or grail == null or player == null:
+	if not is_instance_valid(camera) or not is_instance_valid(grail) or not is_instance_valid(player):
 		return
 	var focus := CameraRig.focus_of(grail, player)
 	_pos = CameraRig.base_position(focus)
@@ -43,11 +44,15 @@ func snap(camera: Camera3D, grail: Grail, player: Player) -> void:
 
 # 인트로 확립샷: 초기 포즈를 더 높고 뒤로(+살짝 넓게) 변위 → 스무딩이 베이스로 정착하며
 # "시점이 잡히는" 리빌이 된다. 첫 진입은 풀, 재시작은 짧게(full=false).
-func play_intro(full: bool) -> void:
+func play_intro(camera: Camera3D, full: bool) -> void:
 	var k := 1.0 if full else 0.42
 	_pos += GameConfig.CAMERA_INTRO_OFFSET * k
 	_size += GameConfig.CAMERA_INTRO_SIZE_BOOST * k
 	_intro_t = GameConfig.CAMERA_INTRO_DUR * (1.0 if full else 0.45)
+	# 변위된 인트로 시작 포즈를 즉시 반영해 진입 첫 프레임의 팝(base→변위)을 막는다(look은 snap이 이미 설정).
+	if is_instance_valid(camera):
+		camera.position = _pos
+		camera.size = clampf(_size, GameConfig.CAMERA_ZOOM_MIN, GameConfig.CAMERA_ZOOM_MAX)
 
 func shake(amount: float) -> void:
 	_trauma = clampf(_trauma + amount, 0.0, 1.0)
@@ -58,12 +63,14 @@ func punch_zoom(amount: float) -> void:
 
 func play_victory() -> void:
 	_mode = Mode.VICTORY
+	# yaw 오프셋은 상수 → 여기서 1회만 계산(매 프레임 trig 재계산 제거).
+	_victory_off = GameConfig.CAMERA_OFFSET.rotated(Vector3.UP, deg_to_rad(GameConfig.CAMERA_VICTORY_YAW))
 
 func play_defeat() -> void:
 	_mode = Mode.DEFEAT
 
 func update(camera: Camera3D, grail: Grail, player: Player, delta: float) -> void:
-	if camera == null or grail == null or player == null:
+	if not is_instance_valid(camera) or not is_instance_valid(grail) or not is_instance_valid(player):
 		return
 	if not _ready:
 		snap(camera, grail, player)
@@ -78,10 +85,9 @@ func update(camera: Camera3D, grail: Grail, player: Player, delta: float) -> voi
 	var tgt_size: float
 	match _mode:
 		Mode.VICTORY:
-			# 성배로 push-in + 살짝 요(성배 주위를 도는 듯한 도착 무빙).
+			# 성배로 push-in + 살짝 요(성배 주위를 도는 듯한 도착 무빙). off는 play_victory에서 캐시.
 			var vf := grail.position
-			var off := GameConfig.CAMERA_OFFSET.rotated(Vector3.UP, deg_to_rad(GameConfig.CAMERA_VICTORY_YAW))
-			tgt_pos = vf + off
+			tgt_pos = vf + _victory_off
 			tgt_look = vf + Vector3(0.0, GameConfig.CAMERA_VICTORY_LIFT, GameConfig.CAMERA_LOOK_AHEAD * 0.25)
 			tgt_size = GameConfig.CAMERA_ORTHO_SIZE - GameConfig.CAMERA_VICTORY_PUSH
 		Mode.DEFEAT:

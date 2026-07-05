@@ -146,7 +146,11 @@ func _build_top_bar() -> void:
 	_pause_btn.pressed.connect(_toggle_pause)
 	add_child(_pause_btn)
 
+var _can_pause := true  # 게임오버(승/패) 후엔 false → 일시정지 불가(소프트락 근본 차단)
+
 func _toggle_pause() -> void:
+	if not _can_pause:
+		return  # 게임오버 후엔 일시정지를 막는다(멈춘 트리로 씬 전환되어 하드락되는 것을 원천 차단).
 	_paused = not _paused
 	get_tree().paused = _paused
 	if _pause_btn != null:
@@ -160,6 +164,12 @@ func reset_pause() -> void:
 	get_tree().paused = false
 	if _pause_btn != null:
 		_pause_btn.text = "II"
+
+# 게임 상태에 따라 일시정지 허용/차단. 차단 시 버튼도 숨겨 레터박스 밑에서 클릭되지 않게 한다.
+func set_can_pause(v: bool) -> void:
+	_can_pause = v
+	if _pause_btn != null:
+		_pause_btn.visible = v
 
 func _unhandled_input(event: InputEvent) -> void:
 	_gesture.handle_event(event, _paused)
