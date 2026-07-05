@@ -8,6 +8,37 @@ const CAMERA_LOOK_AHEAD := 10.5
 const CAMERA_ORTHO_SIZE := 11.0
 const CAMERA_LERP_RATE := 5.0
 
+# --- 시네마틱 카메라(CameraDirector): 정사영/KEEP_WIDTH 프레이밍(19칸 no-crop)은 불변, 그 위에 얹는 연출 레이어 ---
+# 셰이크: 트라우마 기반(trauma² 스케일), look_at 이후 화면평면에 가산 → 스무딩 상태를 오염시키지 않는 순수 transient.
+const CAMERA_SHAKE_DECAY := 1.8           # 초당 트라우마 감쇠량
+const CAMERA_SHAKE_MAX_OFFSET := 0.8      # trauma=1일 때 화면평면 최대 흔들림(월드 유닛)
+const CAMERA_SHAKE_MAX_ROLL := 1.4        # trauma=1일 때 최대 롤(도)
+const CAMERA_SHAKE_FREQ := 24.0           # 셰이크 의사난수 노이즈 주파수
+# 줌: 정사영 size 델타(음수=push-in). zoom-out은 x∈[4,15] 밖 빈 열을 노출하므로 클램프로 억제.
+const CAMERA_ZOOM_RETURN := 5.0           # 줌 킥이 0으로 복귀하는 비율
+const CAMERA_ZOOM_MIN := 7.5              # push-in 한계(가장 좁게)
+const CAMERA_ZOOM_MAX := 12.0             # zoom-out 한계(빈 열 노출 방지)
+# 스테이지 인트로 확립샷: 초기 위치를 변위시켜 두면 스무딩이 베이스로 정착(플레이어가 보는 "시점이 잡히는" 연출).
+const CAMERA_INTRO_OFFSET := Vector3(0, 4.0, -4.0)  # 첫 진입 시 더 높고 뒤로
+const CAMERA_INTRO_SIZE_BOOST := 1.0                # 살짝 넓게 시작(≤ ZOOM_MAX)
+# 승리 무빙: 성배로 push-in + 살짝 요(yaw), 결과 오버레이 전 홀드.
+const CAMERA_VICTORY_PUSH := 3.0          # 정사영 size 감소(push-in)
+const CAMERA_VICTORY_YAW := 10.0          # 성배 기준 요(도)
+const CAMERA_VICTORY_LIFT := 0.6          # look 타깃 살짝 위로
+const CAMERA_VICTORY_HOLD := 0.9          # 무빙 후 결과 오버레이까지 대기(초)
+# 패배 무빙: 느린 push-in + 하강 틸트(내려다보는 느낌).
+const CAMERA_DEFEAT_PUSH := 1.6
+const CAMERA_DEFEAT_DROP := 1.2           # look 타깃 하강량
+const CAMERA_DEFEAT_HOLD := 1.1
+# 이벤트 손맛: 트라우마 가산량 / 소환 펀치줌.
+const CAMERA_SHAKE_GRAIL_HIT := 0.6
+const CAMERA_SHAKE_KILL := 0.28
+const CAMERA_SHAKE_ESCORT_HIT := 0.25
+const CAMERA_SHAKE_ESCORT_DEATH := 0.42
+const CAMERA_SHAKE_SPLASH := 0.2
+const CAMERA_SUMMON_PUNCH := 1.2          # 소환 시 push-in 킥(size 델타)
+const CAMERA_SUMMON_SHAKE := 0.15
+
 const ENEMY_MIN_SPAWN_DISTANCE := 10
 const ENEMY_SPAWN_DISTANCE_BAND := 6
 const ENEMY_SPAWN_ATTEMPTS := 24

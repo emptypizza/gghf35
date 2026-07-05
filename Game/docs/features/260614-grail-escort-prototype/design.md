@@ -162,6 +162,21 @@ Game/
   - **2026-06-30 사선 강화**: 탑다운에 가깝던 각도를 더 비스듬히(오블리크) 낮춰 길건너친구식 입체감을 살렸다 — `CAMERA_OFFSET` (0,12,-8.5)→**(0,10.5,-10.5)**, `CAMERA_LOOK_AHEAD` 8.5→**10.5** (부감 ~35°→~27°). 게임플레이/입력/액터 로직은 불변(각도는 `GameConfig`에서 튜닝).
 - 데스크톱 테스트 창은 시작 시 모니터에 맞춰 9:16을 유지한 채 자동 리사이즈하고 중앙 정렬한다(`WindowFit` autoload). 모바일/헤드리스에서는 비활성화한다.
 - 세로 화면용 look-ahead를 적용해 카메라가 포커스보다 +z 앞을 바라보며, 액션은 화면 하단 1/3 근처에 두고 진행 레인이 위쪽으로 길게 차도록 한다.
+  - **2026-07-06 시네마틱 카메라 레이어(`CameraDirector`)**: 정사영/`KEEP_WIDTH` 프레이밍(19칸 no-crop)은 그대로 두고,
+    그 위에 상태 보유 `CameraDirector`(`scripts/CameraDirector.gd`, `RefCounted`)를 얹어 "시점 전환·연출"을 추가했다.
+    `CameraRig`는 순수 베이스-포즈 math로 축소(`setup`/`focus_of`/`base_position`/`look_target`; 기존 `update`/`snap`은 디렉터로 이관).
+    `GameManager`가 `_cam_dir`를 소유하고, `_process`를 재구조화해 **종료(WIN/LOSE) 후에도 카메라만 계속 업데이트**(무빙 재생)한다.
+    - **스테이지 인트로 확립샷**: 시작 시 카메라를 더 높고 뒤로(+살짝 넓게) 변위 → 스무딩으로 플레이 포즈에 정착(첫 진입 풀, 재시작 짧게).
+    - **트라우마 셰이크**(`trauma²` 스케일, `look_at` 이후 화면평면 가산 + 롤, 매초 감쇠 — 스무딩 상태 미오염 transient):
+      성배 피격(강)·적 처치·호위 피격/전사·익사 첨벙에 배선.
+    - **소환 펀치줌**: 호위 소환 시 미세 push-in 킥(+미세 셰이크).
+    - **승리 무빙**: 성배로 push-in + 살짝 요(yaw). **패배 무빙**: 느린 push-in + 하강 틸트(요 없음). 무빙을 보여준 뒤
+      `_on_win`/`_on_lose`가 결과 오버레이를 `CAMERA_VICTORY_HOLD`/`CAMERA_DEFEAT_HOLD`만큼 지연 표시(`_defer_result`; 상태가 바뀌면 취소).
+    - `_restart`는 `_cam_dir.snap`으로 위치+셰이크/줌/모드를 리셋하고 짧은 인트로를 재장전한다(재시작이 이전 무빙 포즈를 상속하지 않음).
+    - 튜닝 상수는 전부 `GameConfig`의 `CAMERA_SHAKE_*`/`CAMERA_ZOOM_*`(min/max 클램프로 빈 열 노출 억제)/`CAMERA_INTRO_*`/
+      `CAMERA_VICTORY_*`/`CAMERA_DEFEAT_*`/`CAMERA_SUMMON_*`. 셰이크 노이즈는 결정론적 사인 합(헤드리스/셀프테스트 안전),
+      추가 후처리(DOF·원근 전환) 없음 → 모바일 gl_compat 무영향. 검증: 셀프테스트 ALL PASS + 창모드 `--write-movie`로
+      인트로 정착·승리(yaw push-in)·패배(하강 push-in) 무빙 육안 확인.
 - **무드 라이팅**(2026-06-27 도입 → 2026-06-28 강화 → **2026-06-28 톤 완화**): `ProceduralSkyMaterial`
   한낮 하늘 + 하늘 기반 앰비언트 + 따뜻한 태양광 + Filmic 톤맵 + 반대편 채움광 구성.
   **2026-06-28 톤 완화**: 이전(채도 1.16·노출 1.05·블룸 `glow_intensity 0.55`/`bloom 0.12`·앰비언트

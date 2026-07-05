@@ -16,6 +16,7 @@ var _best: int = 0
 var _enemy_spawner := EnemySpawner.new()
 var _hud: Hud
 var _camera: Camera3D
+var _cam_dir: CameraDirector  # 시네마틱 카메라 레이어(셰이크·인트로·승/패 무빙)
 
 # 물 익사 점진 피해 + 땅으로 넉백: 플레이어가 물에 잠겨 있는 동안 호위(Grail) HP를 초당 조금씩 깎고
 # (좌상단 HP 바가 부드럽게 줄어든다), 짧게 잠기면 곧바로 "물에 들어오기 직전 밟고 있던 땅"으로
@@ -58,6 +59,8 @@ func _ready() -> void:
 	_hud.hero_summon_toggled.connect(_toggle_escort)
 
 	_spawn_actors()
+	_cam_dir.snap(_camera, _grail, _player)
+	_cam_dir.play_intro(true)  # 첫 진입: 풀 확립샷(시점이 잡히는 리빌)
 	_warm_character_meshes()
 
 # 큰 캐릭터 glb를 백그라운드 스레드 로드로 예열한다 → 첫 영웅 카드 탭(호위 소환)·첫 강한 적 스폰
@@ -147,6 +150,8 @@ func _summon_escort(index: int) -> void:
 	stw.tween_property(pivot, "scale", base_scale, 0.42).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_play_summon_fx(_grail, slot, hero.color)
 	AudioManager.sfx("power_up")
+	_cam_dir.punch_zoom(GameConfig.CAMERA_SUMMON_PUNCH)  # 소환 손맛: 살짝 push-in 킥 + 미세 셰이크
+	_cam_dir.shake(GameConfig.CAMERA_SUMMON_SHAKE)
 
 # 호위 NPC를 거둔다(축소되며 사라짐).
 func _dismiss_escort(index: int) -> void:
@@ -294,7 +299,8 @@ func _build_environment() -> void:
 	add_child(fill)
 
 	_camera = Camera3D.new()
-	CameraRig.setup(_camera)
+	_cam_dir = CameraDirector.new()
+	_cam_dir.setup(_camera)
 	_camera.position = Vector3(GridUtil.COLS / 2.0, 0, 0) + GameConfig.CAMERA_OFFSET
 	add_child(_camera)
 	_camera.current = true
@@ -338,10 +344,12 @@ func _add_key_action(action_name: String, keys: Array) -> void:
 		InputMap.action_add_event(action_name, ev)
 
 func _process(delta: float) -> void:
+	# 카메라는 종료(WIN/LOSE) 후에도 계속 업데이트해야 승리/패배 무빙이 재생된다.
+	if _cam_dir != null:
+		_cam_dir.update(_camera, _grail, _player, delta)
 	if _state != State.PLAYING:
 		return
 
-	CameraRig.update(_camera, _grail, _player, delta)
 	_drowning_frame = false
 	WaterResolver.update(_player, _logs, delta, _drown_player)
 	if _state != State.PLAYING:
@@ -433,10 +441,12 @@ func _award_coin() -> void:
 
 func _on_enemy_killed(pos: Vector3) -> void:
 	_spawn_death_fx(pos)
+	_cam_dir.shake(GameConfig.CAMERA_SHAKE_KILL)
 	_award_coin()
 
 func _on_grail_damaged() -> void:
 	AudioManager.sfx("hit")
+	_cam_dir.shake(GameConfig.CAMERA_SHAKE_GRAIL_HIT)
 
 # 호위가 몬스터와 부딪혀 1뎀 입었을 때(CombatResolver.resolve_escorts 콜백). hp<=0이면 전사 처리.
 func _on_escort_hit(index: int, hp: int) -> void:
@@ -450,11 +460,13 @@ func _on_escort_hit(index: int, hp: int) -> void:
 			_spawn_death_fx(pivot.global_position)
 			pivot.queue_free()
 		AudioManager.sfx("hit")
+		_cam_dir.shake(GameConfig.CAMERA_SHAKE_ESCORT_DEATH)
 		if is_instance_valid(_hud):
 			_hud.set_summoned(_summoned_set())
 		return
-	# 생존: 피격 손맛(스쿼시 + 소리).
+	# 생존: 피격 손맛(스쿼시 + 소리 + 미세 셰이크).
 	AudioManager.sfx("hit", 0.06)
+	_cam_dir.shake(GameConfig.CAMERA_SHAKE_ESCORT_HIT)
 	if is_instance_valid(pivot):
 		var t := create_tween()
 		t.tween_property(pivot, "scale", Vector3(1.25, 0.75, 1.25), 0.06)
@@ -477,6 +489,7 @@ func _drown_player(_cz: int, delta: float) -> void:
 	if _splash_fx_timer <= 0.0:
 		_spawn_splash_fx(_player.global_position)
 		AudioManager.sfx("splash")
+		_cam_dir.shake(GameConfig.CAMERA_SHAKE_SPLASH)
 		_splash_fx_timer = WATER_SPLASH_INTERVAL
 	# 짧게 피해를 입은 뒤, 물에 들어오기 직전 밟고 있던 땅으로 넉백(첨벙 모션)시킨다.
 	# _player_last_safe 는 익사 칸 진입 직전의 안전 셀이라, 빠진 자리에서 왔던 땅으로 튕겨 나간다.
@@ -513,8 +526,10 @@ func _on_win() -> void:
 	AudioManager.sfx("win")
 	SaveManager.mark_stage_cleared(StageState.current)
 	_finalize_run()
-	_hud.show_result(GameConfig.TEXT_RESULT_WIN, Color(0.3, 0.8, 0.3), _grail.get_cz(), _coins, _best)
+	_cam_dir.play_victory()          # 도착 무빙: 성배로 push-in + 살짝 요
 	_freeze_actors()
+	# 카메라 무빙을 보여준 뒤 결과 오버레이를 띄운다.
+	_defer_result(GameConfig.TEXT_RESULT_WIN, Color(0.3, 0.8, 0.3), GameConfig.CAMERA_VICTORY_HOLD)
 
 func _on_lose() -> void:
 	if _state != State.PLAYING:
@@ -523,8 +538,18 @@ func _on_lose() -> void:
 	AudioManager.stop_bgm()
 	AudioManager.sfx("lose")
 	_finalize_run()
-	_hud.show_result(GameConfig.TEXT_RESULT_LOSE, Color(1, 0.24, 0), _grail.get_cz(), _coins, _best)
+	_cam_dir.play_defeat()           # 패배 무빙: 느린 push-in + 하강 틸트
 	_freeze_actors()
+	_defer_result(GameConfig.TEXT_RESULT_LOSE, Color(1, 0.24, 0), GameConfig.CAMERA_DEFEAT_HOLD)
+
+# 종료 카메라 무빙을 보여준 뒤 결과 오버레이를 띄운다(딜레이 동안 상태가 바뀌면 취소).
+func _defer_result(title: String, color: Color, delay: float) -> void:
+	var want := _state
+	get_tree().create_timer(delay).timeout.connect(func() -> void:
+		if _state != want:
+			return
+		if is_instance_valid(_hud) and is_instance_valid(_grail):
+			_hud.show_result(title, color, _grail.get_cz(), _coins, _best))
 
 func _finalize_run() -> void:
 	# 신기록 갱신 + 라운드 누적 코인을 디스크에 반영.
@@ -568,5 +593,6 @@ func _restart() -> void:
 	_hud.set_score(0, _best)
 	_spawn_actors()
 
-	# Snap the camera onto the freshly reset actors so it doesn't slide in.
-	CameraRig.snap(_camera, _grail, _player)
+	# Snap the camera onto the freshly reset actors (resets shake/zoom/mode) + short intro settle.
+	_cam_dir.snap(_camera, _grail, _player)
+	_cam_dir.play_intro(false)
