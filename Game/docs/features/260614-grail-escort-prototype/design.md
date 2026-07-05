@@ -177,6 +177,12 @@ Game/
       `CAMERA_VICTORY_*`/`CAMERA_DEFEAT_*`/`CAMERA_SUMMON_*`. 셰이크 노이즈는 결정론적 사인 합(헤드리스/셀프테스트 안전),
       추가 후처리(DOF·원근 전환) 없음 → 모바일 gl_compat 무영향. 검증: 셀프테스트 ALL PASS + 창모드 `--write-movie`로
       인트로 정착·승리(yaw push-in)·패배(하강 push-in) 무빙 육안 확인.
+    - **2026-07-06 폴리시(레퍼런스 반영)**: `su18.mov`/`gts.mov`(느리고 절제된 3/4 전투 카메라)를 근거로 ① 인트로 확립샷에
+      자체 느린 이징(`CAMERA_INTRO_DUR` 1.3s / `CAMERA_INTRO_RATE` 3.0 < 팔로우 5.0)을 줘 더 의도적인 리빌로 만들고,
+      ② 승/패 무빙 동안 **시네마틱 레터박스**(HUD 위 CanvasLayer의 상/하 검은 바, `CAMERA_LETTERBOX*` 플래그·트윈,
+      `MOUSE_FILTER_IGNORE`로 입력 미차단)를 인/아웃(재시작 시 아웃)해 결과 화면을 감싸도록 했다. 레퍼런스가
+      "조용한 카메라"라 속도반응 줌은 의도적으로 제외. (게임오버 지연 결과 오버레이가 일시정지 버튼을 즉시 가리지 못하던
+      리그레션은 `Hud.reset_pause()` + 재시작/메뉴/StageSelect에서 `paused` 해제로 수정.)
 - **무드 라이팅**(2026-06-27 도입 → 2026-06-28 강화 → **2026-06-28 톤 완화**): `ProceduralSkyMaterial`
   한낮 하늘 + 하늘 기반 앰비언트 + 따뜻한 태양광 + Filmic 톤맵 + 반대편 채움광 구성.
   **2026-06-28 톤 완화**: 이전(채도 1.16·노출 1.05·블룸 `glow_intensity 0.55`/`bloom 0.12`·앰비언트

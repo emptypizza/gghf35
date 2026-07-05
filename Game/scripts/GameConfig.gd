@@ -38,6 +38,13 @@ const CAMERA_SHAKE_ESCORT_DEATH := 0.42
 const CAMERA_SHAKE_SPLASH := 0.2
 const CAMERA_SUMMON_PUNCH := 1.2          # 소환 시 push-in 킥(size 델타)
 const CAMERA_SUMMON_SHAKE := 0.15
+# 인트로 확립샷 전용 이징(su18/gts 레퍼런스의 완만한 확립 무빙 — 팔로우 속도보다 느리고 의도적으로).
+const CAMERA_INTRO_DUR := 1.3             # 이 시간 동안 느린 이징 적용(첫 진입)
+const CAMERA_INTRO_RATE := 3.0            # 인트로 중 스무딩 rate(< CAMERA_LERP_RATE=5.0 → 더 느긋한 리빌)
+# 시네마틱 레터박스(승/패 무빙 동안 상/하 검은 바). 결과 패널과 겹칠 수 있어 플래그로 토글.
+const CAMERA_LETTERBOX := true
+const CAMERA_LETTERBOX_FRAC := 0.085      # 각 바 높이(뷰포트 높이 대비)
+const CAMERA_LETTERBOX_TWEEN := 0.45      # 바 인/아웃 트윈 시간(초)
 
 const ENEMY_MIN_SPAWN_DISTANCE := 10
 const ENEMY_SPAWN_DISTANCE_BAND := 6

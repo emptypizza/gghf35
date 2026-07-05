@@ -19,6 +19,7 @@ var _trauma: float = 0.0                   # 셰이크 강도 0..1(매초 감쇠
 var _zoom: float = 0.0                     # 줌 킥(음수=push-in), 0으로 지수 복귀
 var _time: float = 0.0
 var _ready: bool = false                   # snap으로 초기 포즈가 잡혔는지
+var _intro_t: float = 0.0                  # 인트로 확립샷 남은 시간(>0이면 느린 이징)
 
 func setup(camera: Camera3D) -> void:
 	CameraRig.setup(camera)
@@ -34,6 +35,7 @@ func snap(camera: Camera3D, grail: Grail, player: Player) -> void:
 	_trauma = 0.0
 	_zoom = 0.0
 	_mode = Mode.PLAY
+	_intro_t = 0.0
 	_ready = true
 	camera.position = _pos
 	camera.look_at(_look, Vector3.UP)
@@ -45,6 +47,7 @@ func play_intro(full: bool) -> void:
 	var k := 1.0 if full else 0.42
 	_pos += GameConfig.CAMERA_INTRO_OFFSET * k
 	_size += GameConfig.CAMERA_INTRO_SIZE_BOOST * k
+	_intro_t = GameConfig.CAMERA_INTRO_DUR * (1.0 if full else 0.45)
 
 func shake(amount: float) -> void:
 	_trauma = clampf(_trauma + amount, 0.0, 1.0)
@@ -93,8 +96,12 @@ func update(camera: Camera3D, grail: Grail, player: Player, delta: float) -> voi
 			tgt_look = CameraRig.look_target(focus)
 			tgt_size = GameConfig.CAMERA_ORTHO_SIZE
 
-	# 프레임률 독립 지수 스무딩(현행 팔로우 느낌 보존).
-	var a := 1.0 - exp(-GameConfig.CAMERA_LERP_RATE * delta)
+	# 프레임률 독립 지수 스무딩. 인트로 동안엔 더 느린 rate로 의도적인 확립 무빙(레퍼런스의 완만한 리빌).
+	var rate := GameConfig.CAMERA_LERP_RATE
+	if _intro_t > 0.0:
+		rate = GameConfig.CAMERA_INTRO_RATE
+		_intro_t = maxf(0.0, _intro_t - delta)
+	var a := 1.0 - exp(-rate * delta)
 	_pos = _pos.lerp(tgt_pos, a)
 	_look = _look.lerp(tgt_look, a)
 	_size = lerpf(_size, tgt_size, a)

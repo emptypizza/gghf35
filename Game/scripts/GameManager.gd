@@ -17,6 +17,9 @@ var _enemy_spawner := EnemySpawner.new()
 var _hud: Hud
 var _camera: Camera3D
 var _cam_dir: CameraDirector  # 시네마틱 카메라 레이어(셰이크·인트로·승/패 무빙)
+var _lb_top: ColorRect        # 시네마틱 레터박스 상/하 바(승/패 무빙 동안 인, 재시작 시 아웃)
+var _lb_bot: ColorRect
+var _lb_tween: Tween
 
 # 물 익사 점진 피해 + 땅으로 넉백: 플레이어가 물에 잠겨 있는 동안 호위(Grail) HP를 초당 조금씩 깎고
 # (좌상단 HP 바가 부드럽게 줄어든다), 짧게 잠기면 곧바로 "물에 들어오기 직전 밟고 있던 땅"으로
@@ -49,6 +52,7 @@ func _ready() -> void:
 
 	_hud = Hud.new()
 	add_child(_hud)
+	_build_letterbox()
 	_hud.hop_requested.connect(func(dir: Vector2i) -> void:
 		if _state != State.PLAYING:
 			return  # ignore taps once the game is over (keyboard hops stop via _freeze_actors)
@@ -529,6 +533,7 @@ func _on_win() -> void:
 	SaveManager.mark_stage_cleared(StageState.current)
 	_finalize_run()
 	_cam_dir.play_victory()          # 도착 무빙: 성배로 push-in + 살짝 요
+	_show_letterbox()                # 시네마틱 레터박스 인
 	_freeze_actors()
 	# 카메라 무빙을 보여준 뒤 결과 오버레이를 띄운다.
 	_defer_result(GameConfig.TEXT_RESULT_WIN, Color(0.3, 0.8, 0.3), GameConfig.CAMERA_VICTORY_HOLD)
@@ -541,6 +546,7 @@ func _on_lose() -> void:
 	AudioManager.sfx("lose")
 	_finalize_run()
 	_cam_dir.play_defeat()           # 패배 무빙: 느린 push-in + 하강 틸트
+	_show_letterbox()                # 시네마틱 레터박스 인
 	_freeze_actors()
 	_defer_result(GameConfig.TEXT_RESULT_LOSE, Color(1, 0.24, 0), GameConfig.CAMERA_DEFEAT_HOLD)
 
@@ -552,6 +558,44 @@ func _defer_result(title: String, color: Color, delay: float) -> void:
 			return
 		if is_instance_valid(_hud) and is_instance_valid(_grail):
 			_hud.show_result(title, color, _grail.get_cz(), _coins, _best))
+
+# 시네마틱 레터박스: 승/패 무빙 동안 상/하 검은 바(HUD 위 레이어)로 감싼다. 결과 패널과 겹치지 않게 얇게.
+func _build_letterbox() -> void:
+	if not GameConfig.CAMERA_LETTERBOX:
+		return
+	var layer := CanvasLayer.new()
+	layer.layer = 128  # HUD(기본 레이어) 위에 그려 결과 화면을 시네마틱하게 감싼다.
+	add_child(layer)
+	_lb_top = _make_bar(Control.PRESET_TOP_WIDE)
+	_lb_bot = _make_bar(Control.PRESET_BOTTOM_WIDE)
+	layer.add_child(_lb_top)
+	layer.add_child(_lb_bot)
+
+func _make_bar(preset: int) -> ColorRect:
+	var bar := ColorRect.new()
+	bar.color = Color(0, 0, 0, 1)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE  # 입력을 막지 않는다(결과 버튼은 아래 HUD).
+	bar.set_anchors_and_offsets_preset(preset)
+	if preset == Control.PRESET_TOP_WIDE:
+		bar.offset_bottom = 0.0  # 위 바: 아래로 자란다
+	else:
+		bar.offset_top = 0.0     # 아래 바: 위로 자란다
+	return bar
+
+func _show_letterbox() -> void:
+	_animate_letterbox(get_viewport().get_visible_rect().size.y * GameConfig.CAMERA_LETTERBOX_FRAC)
+
+func _hide_letterbox() -> void:
+	_animate_letterbox(0.0)
+
+func _animate_letterbox(h: float) -> void:
+	if _lb_top == null or _lb_bot == null:
+		return
+	if _lb_tween != null and _lb_tween.is_valid():
+		_lb_tween.kill()
+	_lb_tween = create_tween().set_parallel(true).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	_lb_tween.tween_property(_lb_top, "offset_bottom", h, GameConfig.CAMERA_LETTERBOX_TWEEN)
+	_lb_tween.tween_property(_lb_bot, "offset_top", -h, GameConfig.CAMERA_LETTERBOX_TWEEN)
 
 func _finalize_run() -> void:
 	# 신기록 갱신 + 라운드 누적 코인을 디스크에 반영.
@@ -591,6 +635,7 @@ func _restart() -> void:
 	_coins = 0
 	AudioManager.play_bgm("gameplay")
 	_hud.reset_pause()  # 게임오버 창에서 일시정지한 채 "다시"를 눌러도 새 게임이 멈춘 채 시작되지 않게
+	_hide_letterbox()   # 레터박스 아웃(재시작)
 	_hud.hide_result()
 	_hud.set_coins(0)
 	_hud.set_score(0, _best)
