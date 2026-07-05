@@ -153,6 +153,14 @@ func _toggle_pause() -> void:
 		_pause_btn.text = ">" if _paused else "II"
 	AudioManager.sfx("button")
 
+# 게임오버 카메라 무빙 동안(결과 오버레이가 아직 안 뜬 창)에 일시정지한 채 재시작/메뉴로 나가면
+# paused 트리가 새 씬으로 새어 하드락이 될 수 있다 → 재시작/씬전환에서 호출해 확실히 해제(상태·글리프 동기화).
+func reset_pause() -> void:
+	_paused = false
+	get_tree().paused = false
+	if _pause_btn != null:
+		_pause_btn.text = "II"
+
 func _unhandled_input(event: InputEvent) -> void:
 	_gesture.handle_event(event, _paused)
 

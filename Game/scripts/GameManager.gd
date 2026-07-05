@@ -54,7 +54,9 @@ func _ready() -> void:
 			return  # ignore taps once the game is over (keyboard hops stop via _freeze_actors)
 		_player.try_hop(dir.x, dir.y))
 	_hud.retry_pressed.connect(_restart)
-	_hud.menu_pressed.connect(func() -> void: get_tree().change_scene_to_file("res://StageSelect.tscn"))
+	_hud.menu_pressed.connect(func() -> void:
+		get_tree().paused = false  # 일시정지 상태가 새 씬으로 새지 않도록(게임오버 창 일시정지 하드락 방지)
+		get_tree().change_scene_to_file("res://StageSelect.tscn"))
 	_hud.hero_selected.connect(_on_hero_selected)
 	_hud.hero_summon_toggled.connect(_toggle_escort)
 
@@ -588,6 +590,7 @@ func _restart() -> void:
 	_enemy_spawner.reset()
 	_coins = 0
 	AudioManager.play_bgm("gameplay")
+	_hud.reset_pause()  # 게임오버 창에서 일시정지한 채 "다시"를 눌러도 새 게임이 멈춘 채 시작되지 않게
 	_hud.hide_result()
 	_hud.set_coins(0)
 	_hud.set_score(0, _best)

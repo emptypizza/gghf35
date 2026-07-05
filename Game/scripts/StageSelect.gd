@@ -5,6 +5,7 @@ extends CanvasLayer
 # 비주얼은 인게임 HUD와 같은 따뜻한 팔레트·라운드 패널·아웃라인 텍스트로 통일(MenuUI).
 
 func _ready() -> void:
+	get_tree().paused = false  # 방어: 어떤 경로로든 멈춘 트리로 진입해도 여기서 확실히 해제
 	AudioManager.play_bgm("lobby")
 	MenuUI.gradient_bg(self, Color(0.18, 0.30, 0.20), Color(0.40, 0.58, 0.42))
 
