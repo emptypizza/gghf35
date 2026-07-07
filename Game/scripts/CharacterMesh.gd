@@ -29,6 +29,7 @@ const NATIVE_HEIGHT := {
 	"res://scripts/Test Ch.glb": 41.3,
 	"res://scripts/glbs/goblin.glb": 0.96,  # 절차 복셀(build_goblin_glb.gd), export 시 AABB 실측.
 	"res://scripts/glbs/cart.glb": 1.59,    # 절차 성배마차(build_cart_glb.gd), export 시 AABB 실측.
+	"res://scripts/glbs/Healer 01.glb": 48.43,  # 주인공 힐러(Idle 정착 실측, Warrior/Wizard와 같은 리그 스케일).
 }
 const FALLBACK_NATIVE_H := 45.0
 const DEFAULT_IDLE := ["Idle", "Idle01", "Idle02"]
@@ -231,16 +232,17 @@ static func make_sprite_shadow(tex: Texture2D, world_size: float, fit: String = 
 	return s
 
 # 루프 재생: names 중 처음 존재하는 클립을 LOOP로 재생. 없으면 첫 클립. 반환=재생한 이름.
-static func play_loop(ap: AnimationPlayer, names: Array) -> String:
+# blend >= 0이면 그 시간(초)만큼 크로스페이드한다(Idle↔이동 전환을 부드럽게). 기본 -1=엔진 기본.
+static func play_loop(ap: AnimationPlayer, names: Array, blend: float = -1.0) -> String:
 	for n in names:
 		if ap.has_animation(n):
 			_set_loop(ap, n)
-			ap.play(n)
+			ap.play(n, blend)
 			return n
 	var list := ap.get_animation_list()
 	if list.size() > 0:
 		_set_loop(ap, list[0])
-		ap.play(list[0])
+		ap.play(list[0], blend)
 		return list[0]
 	return ""
 

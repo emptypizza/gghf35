@@ -82,6 +82,7 @@ func _warm_character_meshes() -> void:
 		warm_paths.append(hero.glb)
 	warm_paths.append(Enemy.ENEMY_STRONG_GLB)
 	warm_paths.append("res://scripts/glbs/cart.glb")  # 성배마차 glb(작아서 부담 없음, 캐시 채워 두기).
+	warm_paths.append(Player.HEALER_GLB)  # 주인공 Healer glb — 첫 스폰 히칭 제거(첫 프레임 진입감 개선).
 	CharacterMesh.warm(warm_paths)
 
 func _spawn_actors() -> void:
