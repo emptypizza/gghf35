@@ -205,6 +205,7 @@ Game/
     `CharacterMesh.build_billboard(tex, world_size, fit)`가 카메라-페이싱 `Sprite3D`(billboard·unshaded·
     `ALPHA_CUT_OPAQUE_PREPASS`·밑면 바닥정렬)를 생성. **텍스처가 없으면 각 prop의 기존 프리미티브로 폴백**(헤드리스/누락 안전).
     포탈은 빌보드 + 상승 파티클 유지(회전 링·맥동 코어 제거), 성배마차는 빌보드 + bob 유지(바퀴 굴림 제거).
+  - **2026-07-07 개천 통나무 glb화(`Log._build_visual`)**: 빌보드였던 강 통나무를 절차 생성 `glbs/log.glb`로 교체(1순위). `tools/build_log_glb.gd`(SceneTree)가 저폴리 5메시(따뜻한 갈색 껍질 원기둥 몸통 + 양 끝 밝은 톱단면 인셋 원판 2 — 몸통 자체 바크 엔드캡이 테두리가 되어 나이테 링처럼 읽힘 + 윗면·측면 옹이 그루터기 2)를 조립해 `GLTFDocument`로 익스포트(`mesh.material`). +X(드리프트/탑승 축)로 눕히고 **최종 반경(0.28)·단위 x-span(실측 `LOG_NATIVE_LEN`=1.05)** 으로 모델링 → `Log`가 `scale=(length/1.05, 1, 1)`로 **길이축만 신축**(원기둥이라 단면 왜곡 없음; 모든 자식 회전이 90° 배수라 비균일 스케일에도 shear 없음). `LOG_Y=0.10`으로 물에 반쯤 잠긴 느낌(bob·drift는 기존 `_process` 그대로). **통나무 길이·차지 폭·행 배치는 빌보드와 동일 → 게임플레이/가독성 불변**, 탑승은 위치 기반이라 비주얼만 교체. glb 없으면 빌보드(log.png)→프리미티브 폴백 유지. 3D 주인공과 함께 깊이 버퍼가 가림을 처리하므로 구 빌보드용 render_priority/blend 핵은 통나무엔 그대로 두되(폴백 경로) glb엔 불필요.
   - **2026-07-02 렌더 레이어링(주인공>통나무) 수정**: 강 밴드가 2칸이라 근접 행 통나무가 깊이상
     주인공을 가리던 문제를 Crossy Road식으로 해결. 주인공·통나무 빌보드만 blend 큐(`ALPHA_CUT_DISABLED`,
     깊이 미기록)로 옮기고 `render_priority`로 순서를 준다 — `CharacterMesh.PRIORITY_PLAYER(2)` >

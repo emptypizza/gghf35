@@ -15,6 +15,11 @@ var _bob_phase: float = 0.0
 
 const _MARGIN := 1.6  # 보드 밖으로 완전히 나갔다가 반대편에서 재진입
 
+# 3D 통나무 glb(build_log_glb.gd). 길이축(x)만 인스턴스 스케일 — 원기둥이라 단면 왜곡 없음.
+const LOG_GLB := "res://scripts/glbs/log.glb"
+const LOG_NATIVE_LEN := 1.05   # log.glb x-span 실측(빌더가 print). scale.x = length / 이 값.
+const LOG_Y := 0.10            # 물에 반쯤 잠긴 느낌(중심 y — 반경 0.28이라 바닥이 물 밑으로).
+
 func init(row: int, drift_dir: int, drift_speed: float, span: float, start_x: float) -> void:
 	cz = row
 	dir = drift_dir
@@ -30,7 +35,11 @@ func _build_visual() -> void:
 	_body = Node3D.new()
 	add_child(_body)
 
-	# 빌보드 통나무 스프라이트(있으면). 폭을 통나무 길이에 맞춘다. 없으면 프리미티브 폴백.
+	# 1순위: 3D 통나무 glb. 길이축(x)만 스케일하고 물에 반쯤 잠긴 y로 배치. 실패 시 빌보드→프리미티브.
+	if _try_glb_log():
+		return
+
+	# 2순위: 빌보드 통나무 스프라이트(있으면). 폭을 통나무 길이에 맞춘다. 없으면 프리미티브 폴백.
 	var sprite := CharacterMesh.build_billboard("res://scripts/gen/props/log.png", length, "width")
 	if sprite != null:
 		sprite.position = Vector3(0, 0.34, 0)
@@ -80,6 +89,24 @@ func _build_visual() -> void:
 	top.material_override = tmat
 	top.position = Vector3(0, 0.30, 0)
 	_body.add_child(top)
+
+# 3D 통나무 glb를 실어 붙인다. 길이축(x)만 신축(원기둥이라 왜곡 없음), 물에 반쯤 잠긴 y로 배치.
+# 모든 자식 회전이 90° 배수(축 정렬)라 루트에 비균일 스케일을 걸어도 shear 없이 순수 축별 스케일이 된다.
+# 실패(파일 없음/로드 실패) 시 false → 호출부가 빌보드→프리미티브로 폴백한다.
+func _try_glb_log() -> bool:
+	if not ResourceLoader.exists(LOG_GLB):
+		return false
+	var packed = load(LOG_GLB)
+	if not (packed is PackedScene):
+		return false
+	var inst = packed.instantiate()
+	if inst == null or not (inst is Node3D):
+		return false
+	var m := inst as Node3D
+	m.scale = Vector3(length / LOG_NATIVE_LEN, 1.0, 1.0)  # 길이만 신축(폭=실측 반경 유지, 게임플레이 차지 폭 불변)
+	m.position = Vector3(0.0, LOG_Y, 0.0)
+	_body.add_child(m)
+	return true
 
 func _left_bound() -> float:
 	return -_MARGIN - length * 0.5
