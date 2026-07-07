@@ -81,6 +81,7 @@ func _warm_character_meshes() -> void:
 	for hero in HeroRoster.all():
 		warm_paths.append(hero.glb)
 	warm_paths.append(Enemy.ENEMY_STRONG_GLB)
+	warm_paths.append("res://scripts/glbs/cart.glb")  # 성배마차 glb(작아서 부담 없음, 캐시 채워 두기).
 	CharacterMesh.warm(warm_paths)
 
 func _spawn_actors() -> void:

@@ -11,6 +11,7 @@ var hp: float = 0.0   # 소수 HP — 물 익사 점진 드레인이 바를 부�
 var _invincible: float = 0.0
 var _body: Node3D            # bob/무적 깜빡임 대상 (마차 전체)
 var _wheels: Array[Node3D] = []
+var _wheel_spin_sign: float = 1.0   # glb 카트는 pivot을 PI 회전하므로 로컬 +x축 롤이 뒤집힌다(-1).
 var _grail_glow: StandardMaterial3D
 var _grail_light: OmniLight3D
 
@@ -32,10 +33,47 @@ func _mat(color: Color) -> StandardMaterial3D:
 	return m
 
 func _build_visual() -> void:
-	# 성배마차: 빌보드 스프라이트(있으면) 또는 아래 프리미티브 폴백.
+	# 성배마차 비주얼 우선순위: ① 절차 생성 glb 카트 → ② 빌보드 스프라이트 → ③ 프리미티브 조립.
 	_body = Node3D.new()
 	add_child(_body)
 
+	# ① 절차 성배마차 glb(build_cart_glb.gd). 모델 정면 -Z → pivot을 PI 회전해 열린 뒷면(성배)이
+	# 카메라(-z) 쪽을 보게 한다(목업 cart.png와 동일 구도).
+	var cart := CharacterMesh.build("res://scripts/glbs/cart.glb", 1.7, [])
+	if not cart.is_empty():
+		var pivot: Node3D = cart["pivot"]
+		pivot.rotation.y = PI
+		_body.add_child(pivot)
+		_wheel_spin_sign = -1.0   # PI 회전으로 로컬 +x축이 월드 -x가 됨 → 전진 롤 위해 부호 반전.
+		var model: Node3D = cart["model"]
+
+		# 바퀴 4개 수집(WheelFL/FR/BL/BR). find_children는 Array[Node] → Node3D로 캐스팅.
+		for w in model.find_children("Wheel*", "Node3D", true, false):
+			if w is Node3D:
+				_wheels.append(w as Node3D)
+
+		# 발광 금색 성배: mesh 머티리얼을 복제해 material_override로 되걸고 맥동 대상으로 잡는다.
+		var cup := model.find_child("GrailCup", true, false)
+		if cup is MeshInstance3D:
+			var cup_mi := cup as MeshInstance3D
+			var base_mat := cup_mi.get_active_material(0)
+			if base_mat is StandardMaterial3D:
+				_grail_glow = (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+				cup_mi.material_override = _grail_glow
+			# 성배 위치의 은은한 점광. Headless dummy renderer는 OmniLight RID를 못 만들어
+			# 스모크 테스트에서 렌더 에러를 내므로 건너뛴다. 성배 노드에 붙여 회전/스케일을 자동 추종.
+			if DisplayServer.get_name() != "headless":
+				_grail_light = OmniLight3D.new()
+				_grail_light.light_color = Color(1.0, 0.82, 0.35)
+				_grail_light.light_energy = 1.4
+				_grail_light.omni_range = 2.4
+				cup_mi.add_child(_grail_light)
+
+		# 바닥 실루엣 그림자: self(루트) 자식 → bob/무적깜빡임과 무관하게 접지 유지.
+		add_child(CharacterMesh.make_blob_shadow(0.62))
+		return
+
+	# ② 빌보드 스프라이트(있으면) 또는 아래 프리미티브 폴백.
 	var sprite := CharacterMesh.build_billboard("res://scripts/gen/props/cart.png", 1.7)
 	if sprite != null:
 		_body.add_child(sprite)
@@ -183,8 +221,8 @@ func _process(delta: float) -> void:
 	# 위아래 bob
 	_body.position.y = sin(Time.get_ticks_msec() / 300.0) * 0.05
 
-	# 바퀴 굴림 (전진 속도 기반).
-	var spin := FORWARD_SPEED / 0.22 * delta
+	# 바퀴 굴림 (전진 속도 기반). glb 카트는 pivot PI 회전으로 롤 축이 뒤집혀 부호를 반전한다.
+	var spin := FORWARD_SPEED / 0.22 * delta * _wheel_spin_sign
 	for w in _wheels:
 		w.rotate_x(spin)
 
