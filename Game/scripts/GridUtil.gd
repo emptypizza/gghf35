@@ -16,9 +16,6 @@ static func clamp_col(cx: int) -> int:
 static func clamp_row(cz: int) -> int:
 	return clampi(cz, 0, ROWS - 1)
 
-static func in_bounds(cx: int, cz: int) -> bool:
-	return cx >= 0 and cx < COLS and cz >= 0 and cz < ROWS
-
 # 직각 한 칸 스텝: 맨해튼 거리를 줄이는 4방향 중, 남은 델타가 큰 축 우선.
 static func step_toward(from: Vector2i, target: Vector2i) -> Vector2i:
 	var dx := target.x - from.x

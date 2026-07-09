@@ -61,7 +61,6 @@ func _ready() -> void:
 	_hud.menu_pressed.connect(func() -> void:
 		get_tree().paused = false  # 일시정지 상태가 새 씬으로 새지 않도록(게임오버 창 일시정지 하드락 방지)
 		get_tree().change_scene_to_file("res://StageSelect.tscn"))
-	_hud.hero_selected.connect(_on_hero_selected)
 	_hud.hero_summon_toggled.connect(_toggle_escort)
 
 	_spawn_actors()
@@ -120,8 +119,8 @@ const ESCORT_HP := 3
 
 # 영웅 카드 탭 → 그 영웅의 호위 NPC 소환/해제 토글. 이미 있으면 거두고, 없으면 불러낸다.
 func _toggle_escort(index: int) -> void:
-	if _state != State.PLAYING:
-		return  # no summon/dismiss (or its SFX/FX) on a finished game
+	if _state != State.PLAYING or get_tree().paused:
+		return  # no summon/dismiss (or its SFX/FX) on a finished or paused game
 	if _escorts.has(index) and is_instance_valid(_escorts[index]):
 		_dismiss_escort(index)
 	else:
@@ -216,16 +215,6 @@ func _play_summon_fx(parent: Node3D, local_pos: Vector3, tint: Color) -> void:
 	get_tree().create_timer(1.0).timeout.connect(func() -> void:
 		if is_instance_valid(fx):
 			fx.queue_free())
-
-# 영웅 편성 오버레이의 "선택" → 플레이어가 조작하는 활성 영웅 교체(메시 재빌드).
-func _on_hero_selected(index: int) -> void:
-	if index == HeroRoster.active_index():
-		return
-	HeroRoster.set_active_index(index)
-	AudioManager.sfx("power_up")
-	if is_instance_valid(_player):
-		_player.rebuild_visual()
-	_hud.refresh_hero_cards()
 
 func _apply_stage_config() -> void:
 	# 선택된 스테이지의 난이도를 스폰 파라미터에 반영하고, 파괴된 다리를 레인 지형에 주입.
@@ -363,8 +352,9 @@ func _process(delta: float) -> void:
 	if _state != State.PLAYING:
 		return  # a mid-frame drown loss froze actors; skip the spawn/combat tick this frame
 	if not _drowning_frame:
-		_drown_timer = 0.0          # 물 밖으로 나오면 잠김 타이머·첨벙 주기 리셋
+		_drown_timer = 0.0          # 물 밖으로 나오면 잠김 타이머·첨벙 주기 리셋 + hop 잠금 해제
 		_splash_fx_timer = 0.0
+		_player.set_swimming(false)
 	# 물에 빠지기 직전 마지막으로 밟고 있던 안전 셀(땅·다리)을 기억 → 익사 시 그 칸으로 넉백.
 	# 익사 칸(다리 밖 강물)에 있는 동안엔 갱신하지 않아 "물 들어오기 전 땅"이 보존된다.
 	if not LaneConfig.is_drown_cell(_player.cx, _player.cz):
@@ -489,7 +479,10 @@ func _update_progress_hud() -> void:
 
 func _drown_player(_cz: int, delta: float) -> void:
 	# 물에 잠겨 있는 동안: 좌상단 호위(Grail) HP를 조금씩 부드럽게 깎는다.
+	# 잠긴 동안 hop을 잠가(swimming) 연속 hop으로 강을 걸어 건너는 치즈를 차단한다 —
+	# 통나무가 구해 주거나 구조 넉백으로 안전 셀에 닿으면 _process가 잠금을 푼다.
 	_drowning_frame = true
+	_player.set_swimming(true)
 	_drown_timer += delta
 	_grail.drain(WATER_DROWN_DPS * delta)
 	# 첨벙 연출/사운드는 주기적으로만(첫 잠김 프레임엔 즉시).
@@ -606,8 +599,8 @@ func _finalize_run() -> void:
 	SaveManager.commit()
 
 func _freeze_actors() -> void:
-	_grail.set_process(false)
-	_player.set_process(false)
+	_grail.freeze()   # clears the invincibility blink so the wagon never freezes invisible
+	_player.freeze()  # reverts a lingering Run loop to Idle for the result screen
 	for en in _enemies:
 		en.set_process(false)
 

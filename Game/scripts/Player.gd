@@ -5,6 +5,7 @@ var cx: int = GridUtil.COLS / 2 + 1
 var cz: int = 0
 
 var _hopping := false
+var _swimming := false   # 익사(물에 잠김) 진행 중 — 구조 넉백/통나무 구출 전까지 hop 잠금(물 위 hop 체이닝 치즈 차단)
 var _move_token := 0
 var _model: Node3D       # pivot 노드 (hop/squash/회전 대상). 안쪽에 빌보드 스프라이트 또는 영웅 glb.
 var _anim: AnimationPlayer
@@ -114,16 +115,6 @@ func _build_visual() -> void:
 	if model != null:
 		CharacterMesh.recolor_parts(model, HAIR_PREFIXES, HAIR_COLOR)
 
-# 활성 영웅이 바뀌면 메시만 교체(그리드 셀·hop 상태는 유지).
-func rebuild_visual() -> void:
-	if _model != null and is_instance_valid(_model):
-		_model.queue_free()
-	_model = null
-	_anim = null
-	_sprite = null
-	_build_visual()
-	_install_shadow()  # 비주얼이 바뀌면 그림자도 재설치(실루엣 ↔ blob).
-
 func _process(_delta: float) -> void:
 	_revert_idle_if_stopped()  # 이동이 멎으면 Idle로 되돌린다(hop 중에도 안전 — 시간 갱신만).
 	if _hopping:
@@ -139,7 +130,7 @@ func _process(_delta: float) -> void:
 		try_hop(-1, 0)
 
 func try_hop(dx: int, dz: int) -> void:
-	if _hopping:
+	if _hopping or _swimming:
 		return
 	_face_direction(dx, dz)  # 경계에 막혀도 누른 방향은 바라본다
 	var nx := GridUtil.clamp_col(cx + dx)
@@ -215,6 +206,18 @@ func _revert_idle_if_stopped() -> void:
 
 func is_hopping() -> bool:
 	return _hopping
+
+# GameManager가 익사 프레임마다 true, 안전 셀로 돌아온 프레임에 false로 되돌린다.
+# swimming 동안엔 try_hop이 막혀, 연속 hop으로 강/파괴 다리를 공짜로 건널 수 없다.
+func set_swimming(v: bool) -> void:
+	_swimming = v
+
+# 종료(승/패) 프리즈: _process가 꺼진 뒤 Run 루프가 결과 화면 내내 남지 않게 즉시 Idle로 복귀.
+func freeze() -> void:
+	if _moving and _anim != null:
+		CharacterMesh.play_loop(_anim, HEALER_IDLE, ANIM_BLEND)
+	_moving = false
+	set_process(false)
 
 # 통나무에 실려 x축으로 떠내려감 (hop 중이 아닐 때만). 논리 셀 cx도 함께 갱신.
 func ride(dx_world: float) -> void:

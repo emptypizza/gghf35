@@ -247,6 +247,17 @@ func _process(delta: float) -> void:
 		return
 	position += Vector3(0, 0, FORWARD_SPEED * delta)
 
+# 종료(승/패) 프리즈: 무적 깜빡임 도중 _process가 꺼지면 마차가 투명한 채 얼어붙을 수 있어
+# blink 상태를 정리(_body 강제 표시)하고 프로세스를 끈다. GameManager._freeze_actors가 호출.
+func freeze() -> void:
+	_invincible = 0.0
+	if _body != null:
+		_body.visible = true
+	set_process(false)
+
+func is_invincible() -> bool:
+	return _invincible > 0.0
+
 func take_damage() -> bool:
 	# 적 피격: 1.0포인트 깎고 1초 무적. 실제로 피해를 입혔으면 true, 무적이라 무시했으면 false.
 	if _invincible > 0.0:

@@ -33,9 +33,11 @@ func _ready() -> void:
 		_make_stage_card(i, i <= unlocked, col, top + float(row) * row_h, row_h - 26.0)
 
 	var back := MenuUI.button(self, "◀ 타이틀", 44, MenuUI.BLUE)
-	back.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	back.offset_left = 340
-	back.offset_right = 740
+	# Center-bottom anchors: a fixed 400px-wide button stays horizontally centered
+	# on any canvas width (aspect="expand" can make the canvas wider than 1080).
+	back.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	back.offset_left = -200
+	back.offset_right = 200
 	back.offset_top = -180
 	back.offset_bottom = -80
 	back.pressed.connect(func() -> void:
@@ -44,6 +46,8 @@ func _ready() -> void:
 
 func _make_stage_card(index: int, unlocked: bool, col: int, y: float, card_h: float) -> void:
 	# 2열 그리드 카드: 디자인 폭 1080 기준 좌우 여백 60, 열 간격 40 → 카드 폭 460.
+	# Center-top anchors keep the grid centered when aspect="expand" widens the canvas
+	# beyond 1080 (tablet portrait, desktop resize); offsets are relative to center x=540.
 	var btn := Button.new()
 	btn.disabled = not unlocked
 	btn.clip_text = true
@@ -59,8 +63,8 @@ func _make_stage_card(index: int, unlocked: bool, col: int, y: float, card_h: fl
 	btn.add_theme_stylebox_override("hover", MenuUI.box(base.lightened(0.1), 26, Color(1, 1, 1, 0.7), 4))
 	btn.add_theme_stylebox_override("pressed", MenuUI.box(base.darkened(0.15), 26))
 	btn.add_theme_stylebox_override("disabled", MenuUI.box(Color(0.24, 0.28, 0.24, 0.9), 26, Color(0.5, 0.5, 0.5, 0.4), 3))
-	btn.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	btn.offset_left = 60.0 + float(col) * 500.0
+	btn.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	btn.offset_left = -480.0 + float(col) * 500.0  # design-1080: 60 + col*500, re-centered
 	btn.offset_right = btn.offset_left + 460.0
 	btn.offset_top = y
 	btn.offset_bottom = y + card_h

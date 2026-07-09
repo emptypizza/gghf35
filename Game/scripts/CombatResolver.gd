@@ -25,14 +25,19 @@ static func resolve(enemies: Array, player: Player, grail: Grail, enemy_killed: 
 			continue
 
 		if e.stun <= 0.0 and e.position.distance_to(grail.position) < HIT_DISTANCE:
-			if grail.take_damage():
-				var pos := e.global_position
-				e.queue_free()
-				enemies.remove_at(i)
-				grail_damaged.call()
-				enemy_killed.call(pos)
-			else:
+			if grail.is_invincible():
 				e.knockback(e.position - grail.position)
+				continue
+			# Fire the hit/kill feedback BEFORE the damage: a lethal take_damage()
+			# synchronously runs the whole lose path (SaveManager commit), which
+			# must already include this kill's coin, and the hit SFX must not
+			# play after the defeat jingle.
+			var pos := e.global_position
+			e.queue_free()
+			enemies.remove_at(i)
+			grail_damaged.call()
+			enemy_killed.call(pos)
+			grail.take_damage()
 
 # 호위(성배마차 수행원) NPC ↔ 적 충돌. 닿으면 서로 1씩 피해를 준다:
 #   적 = take_hit()(1뎀, 죽으면 enemy_killed로 코인/FX), 호위 = meta "hp" -1.

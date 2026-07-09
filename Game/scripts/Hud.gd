@@ -10,7 +10,6 @@ extends CanvasLayer
 signal hop_requested(dir: Vector2i)
 signal retry_pressed
 signal menu_pressed
-signal hero_selected(index: int)
 signal hero_summon_toggled(index: int)
 
 var _hp_bar: ProgressBar
@@ -193,11 +192,11 @@ func _build_bottom_cards() -> void:
 	var safe := GameConfig.safe_margins()
 	var bottom_gap := float(safe["bottom"])  # 노치/제스처바만 피하는 최소 여백
 	var total_w := float(n) * CARD_W + float(n - 1) * CARD_GAP
-	var start_x := (float(GameConfig.DESIGN_WIDTH) - total_w) * 0.5
-	# 카드 행을 뷰포트의 실제 바닥에 앵커한다. stretch=expand라 디바이스가 디자인(1920)보다
-	# 길면 DESIGN_HEIGHT 기준 절대좌표는 바닥에서 떠 보인다 → BOTTOM_LEFT 앵커로 화면 맨 아래에 붙인다.
+	var start_x := -total_w * 0.5
+	# 카드 행을 뷰포트의 실제 바닥 "중앙"에 앵커한다. stretch=expand라 캔버스가 디자인(1080x1920)보다
+	# 길거나 넓어져도 CENTER_BOTTOM 앵커 기준 상대좌표면 항상 바닥 중앙에 붙는다(절대좌표는 쏠림).
 	var row := Control.new()
-	row.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	row.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(row)
 	_cards_row = row
@@ -274,6 +273,8 @@ func _build_card(hero, index: int, pos: Vector2) -> Dictionary:
 	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
 		btn.add_theme_stylebox_override(st, empty)
 	btn.pressed.connect(func() -> void:
+		if _paused:
+			return  # Hud is PROCESS_MODE_ALWAYS — don't toggle escorts on a paused game (swipes are gated the same way)
 		AudioManager.sfx("button")
 		hero_summon_toggled.emit(index))
 	root.add_child(btn)
@@ -327,10 +328,6 @@ func _apply_card_state(card: Dictionary, summoned: bool) -> void:
 func _apply_summoned_states() -> void:
 	for card in _cards:
 		_apply_card_state(card, _summoned.has(card["index"]))
-
-# 활성 영웅 변경 등으로 카드(레벨/포트레이트)를 다시 그린다. 소환 강조 상태는 _summoned로 복원.
-func refresh_hero_cards() -> void:
-	_build_bottom_cards()
 
 # GameManager가 현재 살아있는 호위 집합({index: true})을 통보 → 카드 강조 동기화.
 func set_summoned(summoned: Dictionary) -> void:

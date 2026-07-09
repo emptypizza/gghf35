@@ -148,6 +148,10 @@ func _build_sprite(is_strong: bool, force_sheet := "") -> bool:
 	else:
 		var avail: Array = []
 		for p in GEN_SHEETS:
+			# Strong enemies must stay grounded (contract: they path around water),
+			# so the random fallback never picks the flying bat sheet for them.
+			if is_strong and p.contains("/bat/"):
+				continue
 			if ResourceLoader.exists(p):
 				avail.append(p)
 		if avail.is_empty():
@@ -271,7 +275,13 @@ func knockback(away_dir: Vector3) -> void:
 	var base_pos := GridUtil.cell_to_world(_cell.x, _cell.y, 0.0)
 	var pushed := base_pos + away_dir.normalized() * 1.0 * GridUtil.TILE_SIZE
 	var cell := GridUtil.world_to_cell(pushed)
-	_cell = Vector2i(GridUtil.clamp_col(cell.x), GridUtil.clamp_row(cell.y))
+	var target := Vector2i(GridUtil.clamp_col(cell.x), GridUtil.clamp_row(cell.y))
+	# Ground enemies must never be shoved onto open water (ground_step's on-water
+	# branch would then let them walk the river, even across broken-bridge rows).
+	# Cancel the push instead (stun still applies); flying enemies keep it.
+	if not _flying and LaneConfig.is_drown_cell(target.x, target.y):
+		target = _cell
+	_cell = target
 	position = GridUtil.cell_to_world(_cell.x, _cell.y, 0.0)
 	stun = 0.5
 	_has_target = false

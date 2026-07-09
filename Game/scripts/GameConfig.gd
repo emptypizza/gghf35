@@ -94,8 +94,17 @@ static func safe_margins() -> Dictionary:
 	# 그대로 쓰면 좌/상 여백이 폭주해 좌상단 패널(HP 바 등)이 화면 밖으로 밀려난다.
 	# → 창 위치를 빼서 창 기준 인셋으로 환산하고 음수는 0으로 클램프한다(모바일 노치/헤드리스엔 영향 없음).
 	var win_pos := DisplayServer.window_get_position()
-	var sx := float(DESIGN_WIDTH) / float(window_size.x)
-	var sy := float(DESIGN_HEIGHT) / float(window_size.y)
+	# Convert window px -> canvas units with the REAL canvas size, not the fixed design
+	# size: aspect="expand" grows the canvas on one axis (e.g. 20:9 phone 1080x2400 →
+	# canvas 2400 tall, factor 1.0 — using 1920/2400 would under-apply insets by ~20%).
+	var canvas_size := Vector2(float(DESIGN_WIDTH), float(DESIGN_HEIGHT))
+	var loop := Engine.get_main_loop()
+	if loop is SceneTree and (loop as SceneTree).root != null:
+		var visible_size := (loop as SceneTree).root.get_visible_rect().size
+		if visible_size.x > 0.0 and visible_size.y > 0.0:
+			canvas_size = visible_size
+	var sx := canvas_size.x / float(window_size.x)
+	var sy := canvas_size.y / float(window_size.y)
 	var inset_left := maxf(0.0, float(safe.position.x - win_pos.x))
 	var inset_top := maxf(0.0, float(safe.position.y - win_pos.y))
 	var inset_right := maxf(0.0, float((win_pos.x + window_size.x) - (safe.position.x + safe.size.x)))
