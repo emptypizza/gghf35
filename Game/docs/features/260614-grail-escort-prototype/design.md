@@ -50,7 +50,7 @@ created: 2026-06-14
 - **게임오버**: 성배 HP 0.
 - **스코어** = 마차가 전진한 행 수, **BEST** 세션 최고, **코인** = 적 처치 누적.
 - 영웅 로스터: **라비 / 소희 / 아론**. **게임 시작 시 마차 주변 호위는 아무도 없고**, 하단 HUD 영웅 카드를 탭하면 해당 영웅이 **호위 NPC로 소환**된다(다시 탭=거둠). (활성 영웅 교체는 편집 오버레이 제거와 함께 폐기 — 2026-07-09 잔존 배선 `hero_selected`/`Player.rebuild_visual`도 삭제.)
-- 스테이지 10개 — `levels/levels.json`이 단일 진실(레벨 에디터 `tools/design-site/levels.html`로 편집·생성, [레벨 디자인 툴 설계](../260702-level-design-tool/design.md)). 실시간 진행(입력 대기 없음).
+- 스테이지 10개 — `levels/levels.json`이 단일 진실(레벨 에디터 `tools/design-site/levels.html`로 편집·생성, [레벨 디자인 툴 설계](../260702-level-design-tool/design.md), [레벨 디자인 방법론](../260710-level-design-method/design.md)). 실시간 진행(입력 대기 없음).
 
 ## 2. 그리드 / 좌표
 
@@ -64,7 +64,7 @@ created: 2026-06-14
   - `z ≤ 2` 및 `z ≥ ROWS-2`: 항상 **잔디**(시작/포탈 안전지대).
   - 강 밴드 `RIVER_BANDS = [6..7, 17..18]`, 흙길 밴드 `PATH_BANDS = [12, 24]`, 나머지 잔디.
 - **다리**: 강 레인의 중앙 `±BRIDGE_HALF(=1)` 칸은 통나무 다리(안전). 성배마차·용사가 이 다리로 강을 건넌다.
-- **파괴된 다리(2026-07-02)**: 스테이지별 `broken_bridges`(StageState → `LaneConfig.broken_bridge_rows` 주입, 결정론)로 특정 강 행의 다리를 부술 수 있다. **스테이지1은 두 번째 강 밴드(z=17–18)의 다리가 파괴** — 그 강은 중앙 칸도 익사 칸이라 **통나무로만 횡단**하고, 지상 적은 건너지 못해 물가에서 수평 배회한다(`ground_step`). 성배마차는 물 면역이라 그대로 통과. 타일은 물로 남고 부러진 널빤지 잔해가 결정론 배치(`Board._build_broken_bridges`). 기본 `[]` = 기존 동작.
+- **파괴된 다리(2026-07-02)**: 스테이지별 `broken_bridges`(StageState → `LaneConfig.broken_bridge_rows` 주입, 결정론)로 특정 강 행의 다리를 부술 수 있다. **스테이지1은 두 번째 강 밴드(z=17–18)의 다리가 파괴** — 그 강은 중앙 칸도 익사 칸이라 **통나무로만 횡단**하고, 지상 적은 건너지 못해 물가에서 수평 배회한다(`ground_step`). 성배마차는 물 면역이라 그대로 통과. 타일은 물로 남고 부러진 널빤지 잔해가 결정론 배치(`Board._build_broken_bridges`). 기본 `[]` = 기존 동작. 스테이지별 파괴 조합은 levels.json이 정의한다 — 10레벨 전부 상이한 조합([스테이지 2·3 기믹 설계](../260705-stage23-design/plan.md), 정본 역할표는 [260710 방법론 §3](../260710-level-design-method/design.md)).
 - `is_drown_cell(cx,cz)` = 강 레인 AND (온전한 다리의) 다리 칸 아님. 용사가 이 칸에서 통나무 위가 아니면 익사.
 - 강 레인 통나무 드리프트: `river_dir(z)`(짝/홀 ±1 교차), `river_speed(z)`(레인별 1.0~1.7 u/s).
 
@@ -134,7 +134,7 @@ Game/
   assets/onigirl/        # (신규) ONIGIRL00 반입 어셋 라이브러리 — Spine 4.2.43 캐릭터 12종(적 11+플레이어)+UI 일러스트+WAV. spskel/spatlas/spjson 규약·라이선스 주의는 assets/onigirl/README.md
   scripts/
     SaveManager.gd       # (신규) autoload: user://save.json 영속화(BEST·누적코인·영웅레벨·활성영웅·해금스테이지·사운드설정)
-    StageState.gd        # (신규) autoload: 선택 스테이지 + 난이도(스폰간격/동시적수/강적비율/적속도/파괴다리). res://levels/levels.json 로드·검증(int 정규화), 스키마 불량 시 FALLBACK_STAGES(3레벨)로 통째 폴백. 보드는 동일, 적 압박만 변동
+    StageState.gd        # (신규) autoload: 선택 스테이지 + 난이도(스폰간격/동시적수/강적비율/적속도/파괴다리). res://levels/levels.json 로드·검증(int 정규화), 스키마 불량 시 FALLBACK_STAGES(3레벨)로 통째 폴백. 보드 밴드는 고정이나 스테이지별 broken_bridges로 다리 파괴 레이아웃이 변동
     AudioManager.gd      # (신규) autoload: BGM 1채널(루프) + SFX 폴리포니 풀. 논리 이벤트명→파일. 헤드리스에서 안전(no-op)
     MenuUI.gd            # (신규) Title/StageSelect 공용 스타일 헬퍼(라운드 패널/아웃라인 텍스트/그라데이션 배경)
     TitleScreen.gd       # 타이틀(게임명 + START → StageSelect + 사운드 토글). 로비 BGM, MenuUI 톤
