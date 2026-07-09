@@ -337,3 +337,15 @@ Game/
 - 메인 게임 헤드리스 구동 정상 확인됨(`godot --headless --path Game res://Main.tscn --quit-after 400`, exit 0, 스크립트/파스 에러 0). Title/StageSelect도 에러 0.
 - 신규 class_name(`MenuUI`/`MoveGuide`) 추가 시 글로벌 클래스 캐시가 비면 파스 에러가 날 수 있으니 단일 씬 헤드리스 실행 전에 `godot --headless --path Game --import`로 캐시를 갱신한다.
 - 비주얼/손맛(레인·강·포탈·마차·HUD·사운드)은 에디터 F5로 확인.
+
+## 10. 플랫폼 / 배포 (260710)
+
+- **UI 폰트는 Pretendard 번들** (`assets/fonts/Pretendard-Regular.otf`, OFL,
+  `project.godot`의 `gui/theme/custom_font`). 웹 빌드는 시스템 폰트 폴백이 없어 번들
+  없이는 한글이 전부 □로 깨진다(Android는 시스템 Noto 폴백이라 그동안 안 드러났음).
+  전 플랫폼 동일 서체가 되므로 UI 서체 기준은 Pretendard.
+- **Web export는 `extensions_support=true` 필수** — false면 Spine GDExtension 때문에
+  브라우저 부팅 자체가 실패한다(dlink 레이아웃: `index.wasm` 스텁 + `index.side.wasm`).
+  nothreads 구성이라 COOP/COEP 헤더 없이 iOS Safari에서 동작.
+- **웹버전 배포**: https://magrous-story.netlify.app — `bash tools/deploy-web.sh`로
+  export+배포 원커맨드. 상세는 `Game/docs/features/260710-web-deploy/plan.md`.
