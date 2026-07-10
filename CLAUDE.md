@@ -27,3 +27,18 @@ codename only — use the official title in all player-facing text.
 - Multiple people work on this repo. Keep design, plans, and code self-contained here.
 - External-facing text (README, CLAUDE, CHANGELOG, commits, PRs, code comments) in English;
   planning/design docs may be in Korean to match the team.
+
+## Build & verification discipline
+
+- **Fresh builds only.** After any APK/web export, verify the artifact is a fresh build:
+  new mtime and a sha256 that differs from prior artifacts. Never present a copy of an
+  existing file as a new build. For APKs run `tools/verify-apk-fresh.sh <apk>`
+  (freshness + anti-copy + signature check).
+- **Verify in the running game.** Visual verification (screenshots, emulator checks) must
+  capture the game actually running in play state — not an editor view or a stale frame.
+  Clear stale console/log errors before capturing evidence.
+- **Long outputs go to files.** Write long analyses and code-review findings to a file
+  incrementally (e.g. `review.md`) as they are produced, so a session interruption never
+  loses the whole pass; keep chat summaries short.
+- **Model claims.** Never assert which AI model is serving based on local config alone —
+  verify empirically. `/model` can only be run by the user, never by Claude.
