@@ -1,7 +1,7 @@
 class_name HeroRoster
 
 # 영웅 로스터 (mokup1.png 하단 카드: 라비 / 소희 / 아론).
-# 활성 영웅·레벨은 SaveManager에 영속화된다(autoload, 항상 준비됨). 카드 탭으로 라이브 교체.
+# 활성 영웅·레벨은 SaveManager에 영속화된다(autoload, 항상 준비됨).
 
 class Hero:
 	var id: String
@@ -49,9 +49,6 @@ static func hero_at(index: int) -> Hero:
 # 플레이어가 현재 조작하는 영웅(세이브 영속). 기본 라비(0).
 static func active_index() -> int:
 	return clampi(SaveManager.get_active_hero(), 0, DEFS.size() - 1)
-
-static func set_active_index(index: int) -> void:
-	SaveManager.set_active_hero(clampi(index, 0, DEFS.size() - 1))
 
 static func active_hero() -> Hero:
 	return hero_at(active_index())

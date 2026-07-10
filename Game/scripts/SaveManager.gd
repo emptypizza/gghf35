@@ -134,12 +134,9 @@ func _notification(what: int) -> void:
 			commit()
 
 # ── 영웅 ───────────────────────────────────────────────────────
+# "active_hero" is a read-only legacy field kept for old saves — nothing writes it since the hero-select UI was removed.
 func get_active_hero() -> int:
 	return int(_data["active_hero"])
-
-func set_active_hero(i: int) -> void:
-	_data["active_hero"] = i
-	save()
 
 func get_hero_level(id: String) -> int:
 	return int(_data["hero_levels"].get(id, 1))

@@ -44,7 +44,7 @@ created: 2026-06-14
 
 - 4방향 그리드 보드 위에서 **자동 전진하는 성배마차(馬車)** 를 **검 든 용사**가 호위한다.
 - 보드는 **레인 밴드**(잔디 / 파란 강 / 흙길)로 구성. 강은 통나무 다리(중앙)로 안전 횡단하거나,
-  떠다니는 통나무에 올라타 건넌다(Crossy Road/Frogger식). 다리 밖 물에 빠지면 **익사**(잠긴 동안 좌상단 호위 HP가 조금씩 감소 + hop 잠금 → 곧 물에 들어오기 직전 밟던 땅으로 첨벙 넉백).
+  떠다니는 통나무에 올라타 건넌다(Crossy Road/Frogger식). 다리 밖 물에 빠지면 **익사**(잠긴 동안 좌상단 호위 HP가 조금씩 감소, **자발 hop으로 빠진 경우에만 hop 잠금** → 곧 물에 들어오기 직전 밟던 땅으로 첨벙 넉백).
 - 짐승 적들이 성배로 추격해 오고, 용사가 몸으로 받아쳐(용사·적 양쪽 **1칸 상호 넉백** + 적 기절) 막는다.
 - **클리어**: 성배마차가 끝 행의 **빛나는 포탈**에 도달.
 - **게임오버**: 성배 HP 0.
@@ -86,11 +86,12 @@ created: 2026-06-14
 - **적 ↔ 성배**: 근접 시 `Grail.take_damage()` 호출 — 피해가 실제로 들어갔을 때만(HP−1, 1초 무적 + 깜빡임) 적 소멸 + 파티클.
   - `take_damage()`는 피해 적용 여부를 `bool`로 돌려준다. **무적 중이면 피해를 무시하고 `false`** — 이때는 공짜 처치/파티클 없이 적을 성배 반대 방향으로 넉백한다(무적이 끝나면 재충돌해 정상적으로 피해를 입힌다). `CombatResolver`는 `Grail.is_invincible()`을 선확인해 무적/피해 분기를 나눈다.
   - **치명타 콜백 순서(2026-07-09)**: 성배 즉사 히트에서는 피격/처치 콜백(`grail_damaged`/`enemy_killed` — SFX·셰이크·코인)이 `take_damage()`보다 **먼저** 실행된다. 치명타의 `take_damage()`는 동기적으로 `died` → `_on_lose` → `_finalize_run()`(`SaveManager.commit`)까지 내달리므로, 마지막 처치 코인이 커밋에 포함되고 피격음이 패배 징글 뒤로 밀리지 않게 하기 위함.
+  - **치명타 이후 정지 가드(2026-07-10)**: 성배가 죽으면(hp≤0) `CombatResolver.resolve`는 즉시 루프를 중단한다 — 매 반복 시작 시 성배 생사를 재확인하고, `take_damage()` 직후에도 hp≤0이면 바로 return. 같은 프레임의 다른 적이 사후 SFX/코인/넉백/이중 `died`를 쏘지 못한다(성배 분기·용사 분기 모두 커버). 익사 쪽 대칭 가드: `GameManager._drown_player`도 `Grail.drain` 직후 `_state != PLAYING`이면 첨벙 SFX/파티클/카메라 셰이크/`splash_reset` 전에 return(치명 드레인이 동기적으로 패배 경로를 돌린 뒤 연출이 재생되는 것 방지).
 - **적 ↔ 용사**: 근접 + 적이 기절 상태가 아니면 → 적 HP−1, 용사는 반동 넉백.
   - HP 0이 된 적은 사망하며 짧은 사망 연출 후 정리된다(+ 코인 1).
   - 살아남은 적은 **1칸 넉백 + 0.5초 기절**, 용사도 **1칸 넉백**(기절 없음) — 부딪칠 때 살짝 **대칭 상호 넉백**(2026-06-27 튜닝).
   - 넉백 거리는 충돌 순간의 연속 좌표가 아니라 각 액터의 논리 셀 중심 기준으로 계산한다.
-  - **넉백 목적지 가드(2026-07-09)**: 지상 적은 익사 칸(다리 밖 강물)으로 밀려나지 않는다 — 밀리면 `ground_step`의 물 위 분기로 강(파괴 다리 행 포함)을 걸어 건너게 되므로, 목적지가 익사 칸이면 밀림을 취소하고 제자리에서 기절만 적용. 온전한 다리 칸으로는 밀리며, 비행 적은 기존대로 물 위로도 밀린다.
+  - **넉백 목적지 가드(2026-07-09, 2026-07-10 보강)**: 지상 적은 익사 칸(다리 밖 강물)으로 밀려나지 않는다 — 밀리면 `ground_step`의 물 위 분기로 강(파괴 다리 행 포함)을 걸어 건너게 되므로, 목적지가 익사 칸이면 밀림을 취소하고 기절만 적용. **취소 시 스냅 위치는 in-flight 경로 목적지(`_cell` — 이동 중엔 이미 성배 쪽 다음 칸)가 아니라 몸이 실제 점유 중인 셀(`world_to_cell(position)`)** — 취소 넉백이 적을 성배 쪽으로 순간이동시키는 일이 없다. 온전한 다리 칸으로는 밀리며, 비행 적은 기존대로 물 위로도 밀린다.
 
 ### 4.1 강 / 통나무 (Frogger)
 
@@ -106,18 +107,26 @@ created: 2026-06-14
     → HUD HP 바.
     (이전: 즉시 복귀·HP 손실 없음 → 2026-06-30 점진 피해 → **2026-06-30 직전 땅으로 넉백**(가장 가까운 비-강 행
     복귀에서 변경). 넉백 대상은 다리 칸도 포함하는 "직전 비-익사 셀"이라, 다리에서 옆 물로 빠지면 그 다리 칸으로 되돌아온다.)
-  - **hop 체이닝 치즈 차단(2026-07-09)**: ① `WaterResolver`가 hop 프레임을 더 이상 통째로 건너뛰지 않는다 —
-    hop 목적지(논리 셀)가 익사 칸이고 **착지 지점을 덮는 통나무가 없으면 공중에서도 익사가 누적**된다(통나무로
-    착지하는 hop은 면제 → 통나무 징검다리 유지). ② **익사 중 hop 잠금**: 익사 프레임마다 `Player.set_swimming(true)`로
-    `try_hop`이 잠기고, 통나무 구출/구조 넉백으로 안전 셀에 닿은 프레임에 풀린다. (이전엔 hop 중 판정 스킵 +
-    비익사 프레임의 타이머 리셋 조합으로, 방향키를 누르고 있으면 2칸 강·파괴 다리를 ~0.03 HP만 내고 걸어서 건널 수
-    있었다.) 첨벙 SFX/연출도 잠김이 이어지는 동안 `WATER_SPLASH_INTERVAL` 주기로만 재생(재착지마다 리트리거 스팸 제거).
+  - **hop 체이닝 치즈 차단(2026-07-09, 2026-07-10 재설계)**: ① 개수면(착지 지점을 덮는 통나무 없음)으로 향하는
+    **자발 hop(`try_hop`)은 공중에서 즉시 `Player.set_swimming(true)`(hop 잠금)** — swimming 동안 `try_hop`이
+    거부되므로 연속 hop으로 강·파괴 다리를 공짜로 건널 수 없다. 단 **공중에서는 익사 콜백을 쏘지 않는다** — HP
+    드레인·첨벙 SFX/파티클·카메라 셰이크는 착지 전에 시작되지 않고, 착지 프레임의 착지 판정이 결정한다: 통나무가
+    있으면 탑승(잠금 해제), 없으면 그때부터 일반 익사 플로우 시작(드레인·구조 타이머 모두 **착지부터** 기산).
+    통나무로 착지하는 hop은 잠금조차 걸리지 않는다(통나무 징검다리 유지). ② **swimming 잠금은 자발 hop 진입
+    전용**: 넉백으로 물에 밀려 들어간 경우(`Player.knockback`), 통나무에 실려 보드 밖으로 나가는 경우는 드레인만
+    받고 잠금이 걸리지 않아 **자력 hop 탈출이 가능**하다(`Player._hop_voluntary`로 강제 이동(knockback/splash_reset)과
+    자발 hop을 구분). ③ **잠금 수명은 `WaterResolver`가 소유** — 안전 셀(구조 넉백 비행 포함) 또는 통나무 탑승
+    프레임에 해제하고, `GameManager`(`_process`/`_drown_player`)는 더 이상 `set_swimming`을 만지지 않는다.
+    (이전엔 hop 중 판정 스킵 + 비익사 프레임의 타이머 리셋 조합으로 방향키를 누르고 있으면 2칸 강·파괴 다리를
+    ~0.03 HP만 내고 걸어서 건널 수 있었고, 2026-07-09판은 공중에서도 드레인이 시작돼 통나무 직전 착지 hop까지
+    피해를 입는 데다 모든 익사 경로에 잠금을 걸어 넉백 낙수·보드 밖 표류의 자력 구조를 막았다.) 첨벙 SFX/연출은
+    잠김이 이어지는 동안 `WATER_SPLASH_INTERVAL` 주기로만 재생(재착지마다 리트리거 스팸 제거).
 - 성배마차는 물 면역(마법 호위 대상, 다리로 강을 건넌다). 물/통나무 익사는 **용사 전용 위험**(익사 시 호위 HP 점진 감소).
 - **적의 강 횡단**(2026-06-30): 지상 적은 더 이상 물 위를 직진하지 않는다. 앞에 강이 끼면(`river_between`) 다리 열(중앙 ±`BRIDGE_HALF`)로 수평 우회한 뒤 다리 위에서 강을 건넌다(`LaneConfig.ground_step`). 다리 위 같은 행에서의 좌우 이동은 진동 없이 수평 스텝으로 처리. **박쥐(`gen/bat/`)만 비행(`_flying`)** — 물 위를 직진하며 시각적으로 살짝 떠 있다(그림자는 지면 유지 → 부양감).
 - 적 종류: 잡몹 HP 1(기존 크기/속도), 강한 적 HP 2~3(더 큰 어두운 보라색, 약간 느림). 잡몹 스프라이트 4종(고블린/슬라임/스켈레톤/박쥐) 랜덤. **고블린은 좌측을 바라보도록 시트를 셀별 좌우 반전**(2026-06-30).
 - HP 0 → `GameOver`. 성배 `z=GridUtil.Rows - 1` 도달 → `Win`. 패배/승리 확정 시 성배·용사·적의 진행을 정지하고 `Hud`가 **중앙 결과 오버레이**를 띄운다(§5의 화면 흐름 참조).
 - **게임오버 프레임 가드**(2026-07-03): 패배는 프레임 중간에도 날 수 있다(익사 → `Grail.drain` → `died` → `_on_lose`, 또는 성배 피격 → `died`). 그래서 `GameManager._process`는 상단 1회뿐 아니라 `WaterResolver.update`·`CombatResolver.resolve` **직후에도** `_state != PLAYING`을 재검사해, 같은 프레임의 스폰 tick·전투 resolve·코인 적립이 끝난 게임에서 돌지 않게 막는다(이전엔 그 프레임에 스폰된 적이 `_freeze_actors` 순회 이후 추가돼 얼지 않고 게임오버 화면 위를 돌아다녔다). 사후 입력도 차단: 홉 제스처(`hop_requested`)·호위 소환/해제(`_toggle_escort`)는 `_state == PLAYING`일 때만 수행하며, 키보드 홉은 `_freeze_actors`가 `Player`를 멈춰서 이미 차단된다.
-- **프리즈 상태 정리(2026-07-09)**: `_freeze_actors`는 단순 `set_process(false)` 대신 `Grail.freeze()`(무적 깜빡임 정리 — blink로 숨겨진 `_body`를 강제 표시, 안 하면 ~50% 확률로 마차가 투명한 채 결과 화면에 얼어붙음)와 `Player.freeze()`(이동 Run 루프 → Idle 복귀 — 안 하면 결과 화면 내내 제자리 뜀)를 호출한다. 승리(`reached_goal`)/드레인 패배/치명타 패배 세 경로 모두 `_on_win`/`_on_lose` → `_freeze_actors`를 지나므로 공통 커버.
+- **프리즈 상태 정리(2026-07-09, 2026-07-10 보강)**: `_freeze_actors`는 단순 `set_process(false)` 대신 `Grail.freeze()`(무적 깜빡임 정리 — blink로 숨겨진 `_body`를 강제 표시, 안 하면 ~50% 확률로 마차가 투명한 채 결과 화면에 얼어붙음)와 `Player.freeze()`(이동 Run 루프 → Idle 복귀 — 안 하면 결과 화면 내내 제자리 뜀)를 호출한다. `Player.freeze()`는 **진행 중 이동 트윈도 kill한다** — `try_hop` 위치 트윈·`_hop_arc` 아크/스쿼시·`knockback`·`splash_reset` 트윈을 멤버로 들고 있다가 유효한 것을 모두 끊고 모델 포즈(y/scale)를 정착시킨다(안 하면 게임오버 순간 이동 중이던 용사가 결과 화면 위를 계속 미끄러지거나 스쿼시가 찌그러진 채 남음). 승리(`reached_goal`)/드레인 패배/치명타 패배 세 경로 모두 `_on_win`/`_on_lose` → `_freeze_actors`를 지나므로 공통 커버.
 - **일시정지 입력 가드(2026-07-09)**: `Hud`는 `PROCESS_MODE_ALWAYS`라 pause 중에도 버튼이 눌린다 — 영웅 카드 탭을 스와이프와 동일하게 `_paused`로 게이트하고, `GameManager._toggle_escort`도 `get_tree().paused`면 무시한다(멈춘 화면 위 소환/SFX/펀치줌 방지).
 
 ## 5. 씬 / 스크립트 구조
@@ -149,11 +158,11 @@ Game/
     HeroRoster.gd        # (신규) 영웅 데이터(라비→Warrior / 소희→Gatpa(assets/) / 아론→Wizard) + portrait_path·badge_color·role_icon. 활성영웅·레벨은 SaveManager 영속, 라이브 교체 가능
     CharacterMesh.gd     # (신규) glbs/·assets/ 복셀 캐릭터를 타일 기준으로 정규화(고정 스케일+Idle 루프), pivot 래핑 로더. native 실측 높이는 NATIVE_HEIGHT 등록 필수
     Grail.gd             # 연속 전진, HP, 무적, Win/Death 신호 — 비주얼은 성배마차(몸체+캐노피+바퀴+발광 성배)만. 호위 동행은 Grail이 만들지 않고, GameManager가 카드 소환 시 마차에 attach(상시 동행 아님)
-    Player.gd            # 4방향 grid hop(키 입력 트리거), 넉백 충돌, 통나무 탑승(ride)/익사 복귀(splash_reset), 익사 중 hop 잠금(set_swimming), 종료 프리즈(freeze — Run→Idle 정리). 메시=주인공 Healer 01.glb(pivot, yaw 회전으로 4방향 향함 + Idle 루프/hop 시 Run 클립 재생·정지 시 Idle 복귀), 폴백=흰머리 기사 4방향 빌보드 스프라이트(gen/hero/)→영웅 glb
-    Enemy.gd             # 연속 직각 그리드 추적(스테이지 속도배수, 지상=LaneConfig.ground_step로 강은 다리 우회 / 박쥐=_flying 물 위 직진+부양), 충돌 판정(1칸 넉백 — 지상 적은 익사 칸으로 안 밀림). 메시=일반몹→스프라이트 4종 랜덤(고블린 `gen/goblin/`은 higgsfield 생성 로우폴리 3D를 게임 카메라 부감(~35°) 각도로 렌더한 빌보드 시트, 2×2 호흡 idle, 진행 x부호로 `flip_h`) / 강한적→Boogeyman glb(스프라이트 폴백은 bat 제외 — 지상 계약 유지), 폴백=프리미티브
+    Player.gd            # 4방향 grid hop(키 입력 트리거), 넉백 충돌, 통나무 탑승(ride)/익사 복귀(splash_reset), 익사 중 hop 잠금(set_swimming — 자발 hop 진입만, _hop_voluntary로 강제 이동과 구분), 종료 프리즈(freeze — Run→Idle 정리 + 이동 트윈 kill). 메시=주인공 Healer 01.glb(pivot, yaw 회전으로 4방향 향함 + Idle 루프/hop 시 Run 클립 재생·정지 시 Idle 복귀), 폴백=흰머리 기사 4방향 빌보드 스프라이트(gen/hero/)→영웅 glb
+    Enemy.gd             # 연속 직각 그리드 추적(스테이지 속도배수, 지상=LaneConfig.ground_step로 강은 다리 우회 / 박쥐=_flying 물 위 직진+부양), 충돌 판정(1칸 넉백 — 지상 적은 익사 칸으로 안 밀리고, 취소 시 점유 셀로 스냅). 메시=일반몹→스프라이트 4종 랜덤(고블린 `gen/goblin/`은 higgsfield 생성 로우폴리 3D를 게임 카메라 부감(~35°) 각도로 렌더한 빌보드 시트, 2×2 호흡 idle, 진행 x부호로 `flip_h`) / 강한적→Boogeyman glb(스프라이트 폴백은 bat 제외 — 지상 계약 유지), 폴백=프리미티브
     Hud.gd               # 목업 HUD: 상단(Guardian/HP바/스코어/BEST/코인) + 하단 영웅카드(포트레이트 `assets/portraits/<id>.png`(higgsfield 생성 로우폴리 카드아트)·없으면 역할아이콘 폴백, 탭=호위 NPC 소환/해제(일시정지 중 무시), 카드에 소환/호위 중 표식 → hero_summon_toggled) + 스와이프/드래그. OS 이모지→노드 아이콘(Polygon2D 검/하트/지팡이, 드로운 금화). (편집 패널·hero_selected는 제거됨)
     WindowFit.gd         # autoload: 데스크톱 창을 9:16으로 리사이즈(모바일/헤드리스 비활성)
-    LogicTests.gd        # GridUtil + LaneConfig(강 우회 ground_step 포함) + Log/강 + 적·기사 스프라이트 + 물셰이더/MoveGuide + 로스터/보드해시/HUD카드/결과 오버레이(+일시정지 카드 탭 게이트) + 코어 전투/성배 피해(치명타 콜백 순서)/익사 라이브 경로(hop 체이닝·swimming 잠금·넉백 물 가드·프리즈 정리) + 세이브 병합 + 레벨 검증자/스폰 물 리젝트 + Spine 확장/스켈레톤 로드 헤드리스 셀프테스트, Tests.tscn으로 실행(87/87 PASS)
+    LogicTests.gd        # GridUtil + LaneConfig(강 우회 ground_step 포함) + Log/강 + 적·기사 스프라이트 + 물셰이더/MoveGuide + 로스터/보드해시/HUD카드/결과 오버레이(+일시정지 카드 탭 게이트) + 코어 전투/성배 피해(치명타 콜백 순서·치명 후 루프 중단)/익사 라이브 경로(공중 잠금·착지부터 드레인·캐리어 해제/자력 탈출·swimming 잠금·넉백 물 가드(점유 셀 스냅)·프리즈 정리+트윈 kill) + 세이브 병합 + 레벨 검증자/스폰 물 리젝트 + Spine 확장/스켈레톤 로드 헤드리스 셀프테스트, Tests.tscn으로 실행(전체 PASS 게이트)
 ```
 
 - **autoload 4종**(project.godot 순서): `SaveManager` → `StageState` → `AudioManager` → `WindowFit`. SaveManager를 먼저 둬 AudioManager가 사운드 설정을 읽을 수 있게 한다.
@@ -329,11 +338,15 @@ Game/
 ## 9. 검증 환경 (참고)
 
 - 엔진 **Godot 4.7** (`4.7.stable.mono`). GDScript 프로젝트라 **.NET / DOTNET_ROOT 불필요**(mono 빌드라도 C# 없이 구동).
-- 헤드리스 셀프테스트 `Tests.tscn` **87/87 PASS** 확인됨(260709, GridUtil + LaneConfig(강 우회 ground_step +
+- 헤드리스 셀프테스트 `Tests.tscn` **전체 PASS 게이트**(260709 기준 87/87, GridUtil + LaneConfig(강 우회 ground_step +
   **파괴 다리** 5종) + Log/강 + 물 익사→직전 땅 넉백 + **hop 체이닝/swimming 잠금** + 적·기사 스프라이트 +
   **goblin-glb-builds** + 물/**포탈** 셰이더 로드 + MoveGuide 빌드 + 로스터 데이터 + 보드해시 결정성 + HUD 카드
   (+일시정지 탭 게이트) + escort 전투 + **넉백 물 가드/강한 적 폴백 비행 금지/프리즈 정리/치명타 콜백 순서** +
   gesture/spawn-fallback 등, `godot --headless --path Game res://Tests.tscn`).
+  260710 물/전투 가드 재설계로 추가·조정: 공중 hop은 잠금만·드레인은 착지부터(`water-hop-chain-drowns` 재정의 +
+  `water-hop-drains-from-touchdown`/`water-swim-latch-blocks-chain-hop`/`water-hop-log-touchdown-rides`),
+  강제 진입 자력 탈출(`water-carrier-edge-*` 2종), 넉백 취소 점유 셀 스냅(`knockback-cancel-no-forward-teleport`),
+  치명 후 루프 중단(`combat-stops-after-grail-death`), freeze 트윈 kill(`player-freeze-stops-run` 확장).
 - 메인 게임 헤드리스 구동 정상 확인됨(`godot --headless --path Game res://Main.tscn --quit-after 400`, exit 0, 스크립트/파스 에러 0). Title/StageSelect도 에러 0.
 - 신규 class_name(`MenuUI`/`MoveGuide`) 추가 시 글로벌 클래스 캐시가 비면 파스 에러가 날 수 있으니 단일 씬 헤드리스 실행 전에 `godot --headless --path Game --import`로 캐시를 갱신한다.
 - 비주얼/손맛(레인·강·포탈·마차·HUD·사운드)은 에디터 F5로 확인.
@@ -347,5 +360,10 @@ Game/
 - **Web export는 `extensions_support=true` 필수** — false면 Spine GDExtension 때문에
   브라우저 부팅 자체가 실패한다(dlink 레이아웃: `index.wasm` 스텁 + `index.side.wasm`).
   nothreads 구성이라 COOP/COEP 헤더 없이 iOS Safari에서 동작.
+- **웹은 스레드 예열 금지(2026-07-10)** — 단일 스레드 wasm(nothreads)에선 백그라운드
+  스레드 로드가 스톨/행을 유발할 수 있어 `GameManager._warm_character_meshes`가
+  `OS.has_feature("web")`이면 예열을 건너뛰고, `CharacterMesh._resolve_scene`도 웹에선
+  IN_PROGRESS 스레드 요청에 블로킹 `load_threaded_get`을 걸지 않고 동기 `load()`로
+  폴백한다(완료된 요청만 수령).
 - **웹버전 배포**: https://magrous-story.netlify.app — `bash tools/deploy-web.sh`로
   export+배포 원커맨드. 상세는 `Game/docs/features/260710-web-deploy/plan.md`.

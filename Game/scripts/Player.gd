@@ -5,7 +5,16 @@ var cx: int = GridUtil.COLS / 2 + 1
 var cz: int = 0
 
 var _hopping := false
-var _swimming := false   # 익사(물에 잠김) 진행 중 — 구조 넉백/통나무 구출 전까지 hop 잠금(물 위 hop 체이닝 치즈 차단)
+var _swimming := false   # drowning (submerged) in progress — hop locked until rescue knockback / log rescue (blocks over-water hop-chain cheese)
+# True while the in-flight move is a player-initiated hop (try_hop) rather than a
+# forced move (knockback / splash_reset). WaterResolver latches the swim hop-lock
+# only for voluntary hops into open water, so forced entries keep the rescue hop.
+var _hop_voluntary := false
+# In-flight movement tweens, killed by freeze() so nothing keeps sliding or
+# squashing the hero across the result screen after the game ends.
+var _move_tween: Tween    # try_hop / knockback / splash_reset position tween
+var _arc_tween: Tween     # _hop_arc vertical arc tween
+var _squash_tween: Tween  # _hop_arc landing squash / splash_reset squash tween
 var _move_token := 0
 var _model: Node3D       # pivot 노드 (hop/squash/회전 대상). 안쪽에 빌보드 스프라이트 또는 영웅 glb.
 var _anim: AnimationPlayer
@@ -13,22 +22,22 @@ var _sprite: Sprite3D    # 4방향 빌보드 주인공(있으면 glb 대신 사�
 var _dir_tex := {}       # "front"/"back"/"left"/"right" -> Texture2D
 var _shadow: Node3D      # 바닥 실루엣 그림자(빌보드면 실루엣, glb 폴백이면 blob)
 
-# 주인공 glb 이동 애니메이션 상태(Healer 브랜치에서만 활성 — _move_names가 비면 no-op).
-var _move_names: Array = []  # 이동 시 재생할 클립 후보(비어 있으면 이동 애니 배선 꺼짐)
-var _moving := false         # 이동 클립(Run) 재생 중인가
-var _move_revert_at := 0.0   # 이 시각(초)을 지나 새 hop이 없으면 Idle로 복귀
+# Hero glb move-animation state (active only on the Healer branch — no-op when _move_names is empty).
+var _move_names: Array = []  # candidate clips to play while moving (empty = move-anim wiring disabled)
+var _moving := false         # whether the move clip (Run) is playing
+var _move_revert_at := 0.0   # revert to Idle if no new hop arrives past this time (seconds)
 
 # Godot forward(local -Z)를 이동 방향으로 돌리기 위한 보정각(+180°).
 const MODEL_YAW_OFFSET: float = PI
 const HERO_HEIGHT := 1.3            # 1타일보다 살짝 큰 영웅 키(Test Ch ≈1.24와 유사)
 const FALLBACK_GLB := "res://scripts/Test Ch.glb"
-# 주인공 = Healer 01.glb (전용 리그 · 156클립). 1순위 비주얼. Idle 루프 + 이동 시 Run 재생/복귀.
+# Hero = Healer 01.glb (dedicated rig, 156 clips). First-choice visual. Idle loop + Run playback/revert while moving.
 const HEALER_GLB := "res://scripts/glbs/Healer 01.glb"
-const HEALER_HEIGHT := 1.5         # 주인공 존재감(마차 target 1.7 대비 균형). 1타일보다 큼.
+const HEALER_HEIGHT := 1.5         # hero presence (balanced against the wagon's 1.7 target). Taller than one tile.
 const HEALER_IDLE := ["Idle", "Idle01", "Idle02"]
-const HEALER_MOVE := ["Run01", "Walk01"]  # hop 중 재생할 이동 클립(첫 존재 클립)
-const MOVE_REVERT_SEC := 0.16      # 마지막 hop 후 이 시간 지나면 Idle 복귀(연속 hop이면 계속 밀림)
-const ANIM_BLEND := 0.12           # Idle↔이동 크로스페이드(초)
+const HEALER_MOVE := ["Run01", "Walk01"]  # move clips to play during a hop (first existing clip wins)
+const MOVE_REVERT_SEC := 0.16      # revert to Idle this long after the last hop (chained hops keep pushing it back)
+const ANIM_BLEND := 0.12           # Idle<->move crossfade (seconds)
 # 주인공은 흰머리(mokup 레퍼런스의 흰머리 검사). Warrior glb의 머리카락 파츠(이름 ha*/hha*)만 흰색으로.
 const HAIR_COLOR := Color(0.93, 0.94, 0.97)
 const HAIR_PREFIXES := ["hha", "ha"]
@@ -63,9 +72,9 @@ func _install_shadow() -> void:
 func _build_visual() -> void:
 	_move_names = []
 	_moving = false
-	# 1순위: 주인공 = Healer 01.glb (전용 리그 · 완성도 있는 Idle/이동 애니메이션).
-	# CharacterMesh.build가 Idle 루프까지 걸어 반환한다. 흰머리 recolor는 구 Warrior 폴백 전용이라
-	# 여기선 적용하지 않고 힐러 본래 룩을 살린다. 4방향 회전은 _face_direction의 yaw(pivot)로 처리.
+	# First choice: hero = Healer 01.glb (dedicated rig, polished Idle/move animations).
+	# CharacterMesh.build returns with the Idle loop already playing. The white-hair recolor is only for the
+	# old Warrior fallback, so skip it here and keep the healer's original look. 4-way facing is handled by _face_direction's yaw (pivot).
 	var healer := CharacterMesh.build(HEALER_GLB, HEALER_HEIGHT, HEALER_IDLE)
 	if not healer.is_empty():
 		_sprite = null
@@ -73,9 +82,9 @@ func _build_visual() -> void:
 		add_child(_model)
 		_anim = healer.get("anim")
 		if _anim != null:
-			_move_names = HEALER_MOVE  # 이 브랜치에서만 이동 클립 배선 활성(폴백엔 Run01이 없어 배선 끔).
+			_move_names = HEALER_MOVE  # move-clip wiring is active only on this branch (fallbacks lack Run01, so it stays off).
 		return
-	# 2순위 폴백: 흰머리 기사 4방향 빌보드 스프라이트(레퍼런스 아트). 실패 시 영웅 glb로 폴백.
+	# Second-choice fallback: white-haired knight 4-way billboard sprite (reference art). Falls back to the hero glb on failure.
 	var spr := CharacterMesh.build_billboard(KNIGHT_TEX["front"], KNIGHT_HEIGHT)
 	if spr != null:
 		_dir_tex.clear()
@@ -116,7 +125,7 @@ func _build_visual() -> void:
 		CharacterMesh.recolor_parts(model, HAIR_PREFIXES, HAIR_COLOR)
 
 func _process(_delta: float) -> void:
-	_revert_idle_if_stopped()  # 이동이 멎으면 Idle로 되돌린다(hop 중에도 안전 — 시간 갱신만).
+	_revert_idle_if_stopped()  # revert to Idle once movement stops (safe even mid-hop — time check only).
 	if _hopping:
 		return
 	# 누르고 있으면 hop 완료 후 다음 프레임에 연속 hop
@@ -140,12 +149,14 @@ func try_hop(dx: int, dz: int) -> void:
 	cx = nx
 	cz = nz
 	_hopping = true
-	_play_move()  # Healer glb면 이동(Run) 클립 재생 시작 — hop이 멎으면 _process가 Idle로 복귀.
+	_hop_voluntary = true  # player-initiated: WaterResolver may latch the swim lock mid-air.
+	_play_move()  # on the Healer glb, start the move (Run) clip — _process reverts to Idle once hopping stops.
 	AudioManager.sfx("hop", 0.06)
 	_move_token += 1
 	var move_token := _move_token
 	var target := GridUtil.cell_to_world(cx, cz, 0.0)
 	var tween := create_tween()
+	_move_tween = tween
 	tween.tween_property(self, "position", target, 0.12).set_trans(Tween.TRANS_SINE)
 	tween.tween_callback(func() -> void:
 		if move_token == _move_token:
@@ -156,10 +167,12 @@ func try_hop(dx: int, dz: int) -> void:
 func _hop_arc() -> void:
 	# Crossy Road식 깡총 점프 + 착지 스쿼시 (모델 로컬 변형만, 그리드 로직과 무관).
 	var arc := create_tween()
+	_arc_tween = arc
 	arc.tween_property(_model, "position:y", 0.35, 0.06).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	arc.tween_property(_model, "position:y", 0.0, 0.06).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	var base := Vector3.ONE
 	var squash := create_tween()
+	_squash_tween = squash
 	squash.tween_property(_model, "scale", base * Vector3(0.85, 1.2, 0.85), 0.06)
 	squash.tween_property(_model, "scale", base * Vector3(1.12, 0.82, 1.12), 0.05)
 	squash.tween_property(_model, "scale", base, 0.08).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -184,9 +197,9 @@ func _face_direction(dx: int, dz: int) -> void:
 	var yaw := atan2(dx, dz) + MODEL_YAW_OFFSET
 	_model.rotation = Vector3(0, yaw, 0)
 
-# hop이 시작될 때 이동(Run) 클립으로 전환하고 복귀 타이머를 뒤로 민다. Healer glb 브랜치에서만
-# _move_names가 채워지므로, 빌보드(_anim==null)·구 Warrior 폴백(Run01 없음)에선 no-op이라
-# play_loop가 엉뚱한 첫 클립(Afk 등)을 트는 일이 없다.
+# Switch to the move (Run) clip when a hop starts and push the revert timer back. _move_names is filled
+# only on the Healer glb branch, so this is a no-op for billboards (_anim==null) and the old Warrior
+# fallback (no Run01) — play_loop never fires a wrong first clip (Afk etc.).
 func _play_move() -> void:
 	if _anim == null or _move_names.is_empty():
 		return
@@ -195,8 +208,8 @@ func _play_move() -> void:
 		_moving = true
 	_move_revert_at = Time.get_ticks_msec() / 1000.0 + MOVE_REVERT_SEC
 
-# 마지막 hop 후 MOVE_REVERT_SEC이 지나면 Idle로 복귀. 연속 hop이면 _play_move가 타이머를
-# 계속 밀어 이동 클립이 유지된다(멈춰야 Idle).
+# Revert to Idle once MOVE_REVERT_SEC passes after the last hop. Chained hops keep the move clip
+# alive because _play_move keeps pushing the timer back (Idle only after stopping).
 func _revert_idle_if_stopped() -> void:
 	if not _moving or _anim == null:
 		return
@@ -207,17 +220,38 @@ func _revert_idle_if_stopped() -> void:
 func is_hopping() -> bool:
 	return _hopping
 
-# GameManager가 익사 프레임마다 true, 안전 셀로 돌아온 프레임에 false로 되돌린다.
-# swimming 동안엔 try_hop이 막혀, 연속 hop으로 강/파괴 다리를 공짜로 건널 수 없다.
+# True only while the current in-flight move came from try_hop. Knockback and
+# splash_reset flights return false so WaterResolver never swim-locks a player
+# who was pushed into the water (the self-rescue hop must stay available).
+func is_voluntary_hop() -> bool:
+	return _hopping and _hop_voluntary
+
+# WaterResolver owns this latch: set true mid-air on a voluntary hop toward open
+# water, set false on a safe cell or when a log catches the player. While
+# swimming, try_hop is refused, so chained hops can't cross rivers/broken
+# bridges for free.
 func set_swimming(v: bool) -> void:
 	_swimming = v
 
-# 종료(승/패) 프리즈: _process가 꺼진 뒤 Run 루프가 결과 화면 내내 남지 않게 즉시 Idle로 복귀.
+# End-of-game (win/lose) freeze: revert to Idle immediately so the Run loop doesn't linger on the results screen after _process turns off.
 func freeze() -> void:
+	# Kill in-flight movement tweens (hop/knockback/splash position, hop arc,
+	# squash) so a mid-move hero cannot keep sliding — or stay mid-air/squashed —
+	# across the result screen after the game ends.
+	_kill_tween(_move_tween)
+	_kill_tween(_arc_tween)
+	_kill_tween(_squash_tween)
+	if _model != null:
+		_model.position.y = 0.0
+		_model.scale = Vector3.ONE  # settle any interrupted arc/squash pose
 	if _moving and _anim != null:
 		CharacterMesh.play_loop(_anim, HEALER_IDLE, ANIM_BLEND)
 	_moving = false
 	set_process(false)
+
+func _kill_tween(t: Tween) -> void:
+	if t != null and t.is_valid():
+		t.kill()
 
 # 통나무에 실려 x축으로 떠내려감 (hop 중이 아닐 때만). 논리 셀 cx도 함께 갱신.
 func ride(dx_world: float) -> void:
@@ -232,9 +266,11 @@ func splash_reset(ncx: int, ncz: int) -> void:
 	cz = GridUtil.clamp_row(ncz)
 	_move_token += 1
 	_hopping = true
+	_hop_voluntary = false  # forced rescue flight: never swim-locks.
 	var move_token := _move_token
 	var target := GridUtil.cell_to_world(cx, cz, 0.0)
 	var tween := create_tween()
+	_move_tween = tween
 	tween.tween_property(self, "position", target, 0.18).set_trans(Tween.TRANS_SINE)
 	tween.tween_callback(func() -> void:
 		if move_token == _move_token:
@@ -243,6 +279,7 @@ func splash_reset(ncx: int, ncz: int) -> void:
 	# 첨벙 스쿼시 피드백.
 	var base := Vector3.ONE
 	var sp := create_tween()
+	_squash_tween = sp
 	sp.tween_property(_model, "scale", base * Vector3(1.3, 0.6, 1.3), 0.08)
 	sp.tween_property(_model, "scale", base, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
@@ -255,10 +292,12 @@ func knockback(away_dir: Vector3) -> void:
 	cx = GridUtil.clamp_col(cell.x)
 	cz = GridUtil.clamp_row(cell.y)
 	_hopping = true
+	_hop_voluntary = false  # forced push: a knockback into water must not swim-lock.
 	_move_token += 1
 	var move_token := _move_token
 	var target := GridUtil.cell_to_world(cx, cz, 0.0)
 	var tween := create_tween()
+	_move_tween = tween
 	tween.tween_property(self, "position", target, 0.15).set_trans(Tween.TRANS_SINE)
 	tween.tween_callback(func() -> void:
 		if move_token == _move_token:

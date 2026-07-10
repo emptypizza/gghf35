@@ -279,8 +279,12 @@ func knockback(away_dir: Vector3) -> void:
 	# Ground enemies must never be shoved onto open water (ground_step's on-water
 	# branch would then let them walk the river, even across broken-bridge rows).
 	# Cancel the push instead (stun still applies); flying enemies keep it.
+	# On cancel, snap to the cell the body actually occupies right now — NOT to
+	# _cell, which mid-flight is already the next path cell toward the grail, so
+	# snapping to it would teleport the enemy forward on a cancelled knockback.
 	if not _flying and LaneConfig.is_drown_cell(target.x, target.y):
-		target = _cell
+		var here := GridUtil.world_to_cell(position)
+		target = Vector2i(GridUtil.clamp_col(here.x), GridUtil.clamp_row(here.y))
 	_cell = target
 	position = GridUtil.cell_to_world(_cell.x, _cell.y, 0.0)
 	stun = 0.5

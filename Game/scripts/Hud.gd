@@ -193,8 +193,8 @@ func _build_bottom_cards() -> void:
 	var bottom_gap := float(safe["bottom"])  # 노치/제스처바만 피하는 최소 여백
 	var total_w := float(n) * CARD_W + float(n - 1) * CARD_GAP
 	var start_x := -total_w * 0.5
-	# 카드 행을 뷰포트의 실제 바닥 "중앙"에 앵커한다. stretch=expand라 캔버스가 디자인(1080x1920)보다
-	# 길거나 넓어져도 CENTER_BOTTOM 앵커 기준 상대좌표면 항상 바닥 중앙에 붙는다(절대좌표는 쏠림).
+	# Anchor the card row to the viewport's actual bottom center. With stretch=expand the canvas can grow
+	# taller/wider than the 1080x1920 design; CENTER_BOTTOM-anchored relative coords keep it bottom-centered (absolute coords drift).
 	var row := Control.new()
 	row.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE

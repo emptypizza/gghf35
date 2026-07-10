@@ -6,6 +6,12 @@ static func resolve(enemies: Array, player: Player, grail: Grail, enemy_killed: 
 	if player == null or grail == null:
 		return
 	for i in range(enemies.size() - 1, -1, -1):
+		# Stop resolving once the grail is dead: a lethal hit already ran the whole
+		# lose path synchronously (died -> _on_lose -> commit), so no post-defeat
+		# SFX/coins/knockbacks/second `died` may fire — for the grail branch AND
+		# the player branch alike.
+		if grail.hp <= 0.0:
+			return
 		var e: Enemy = enemies[i]
 		if not is_instance_valid(e):
 			enemies.remove_at(i)
@@ -38,6 +44,8 @@ static func resolve(enemies: Array, player: Player, grail: Grail, enemy_killed: 
 			grail_damaged.call()
 			enemy_killed.call(pos)
 			grail.take_damage()
+			if grail.hp <= 0.0:
+				return  # lethal hit: the lose path ran synchronously inside take_damage().
 
 # 호위(성배마차 수행원) NPC ↔ 적 충돌. 닿으면 서로 1씩 피해를 준다:
 #   적 = take_hit()(1뎀, 죽으면 enemy_killed로 코인/FX), 호위 = meta "hp" -1.

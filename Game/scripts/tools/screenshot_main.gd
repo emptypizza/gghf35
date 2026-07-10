@@ -6,11 +6,17 @@ extends SceneTree
 # (a window flashes briefly). Saves PNGs at a few frames; the intro camera reveal
 # means later frames frame the cart best.
 
-const DIR := "/private/tmp/claude-501/-Users-choimarc-gghf3/46b0a092-109f-4609-926f-ab15a381ed5c/scratchpad"
 const SHOTS := [60, 240, 450]
 
 var _frame := 0
 var _done := false
+
+# Output dir: NORDIC_SHOT_DIR env override, else the gitignored Game/build/screenshots.
+static func _shot_dir() -> String:
+	var env := OS.get_environment("NORDIC_SHOT_DIR")
+	if not env.is_empty():
+		return env
+	return ProjectSettings.globalize_path("res://build/screenshots")
 
 func _initialize() -> void:
 	change_scene_to_file("res://Main.tscn")
@@ -21,8 +27,13 @@ func _on_post_draw() -> void:
 	if _frame in SHOTS:
 		var img := get_root().get_texture().get_image()
 		if img != null:
-			img.save_png("%s/cart_ingame_%d.png" % [DIR, _frame])
-			print("saved frame ", _frame, " size=", img.get_size())
+			var dir := _shot_dir()
+			DirAccess.make_dir_recursive_absolute(dir)
+			var path := "%s/cart_ingame_%d.png" % [dir, _frame]
+			if img.save_png(path) == OK:
+				print("saved frame ", _frame, " size=", img.get_size())
+			else:
+				push_error("screenshot_main: failed to save " + path)
 	if _frame >= SHOTS[SHOTS.size() - 1] + 5:
 		_done = true
 

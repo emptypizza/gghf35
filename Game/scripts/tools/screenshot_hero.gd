@@ -7,7 +7,12 @@ extends SceneTree
 # Finds the Player in the running Main scene and scripts try_hop() in each
 # direction, saving a PNG a few frames after each hop (mid-arc, move pose, facing).
 
-const DIR := "/private/tmp/claude-501/-Users-choimarc-gghf3/46b0a092-109f-4609-926f-ab15a381ed5c/scratchpad"
+# Output dir: NORDIC_SHOT_DIR env override, else the gitignored Game/build/screenshots.
+static func _shot_dir() -> String:
+	var env := OS.get_environment("NORDIC_SHOT_DIR")
+	if not env.is_empty():
+		return env
+	return ProjectSettings.globalize_path("res://build/screenshots")
 
 # frame -> {dir:Vector2i or null, shot:String}. A hop is issued on its frame; the
 # shot is taken a few frames later (see _shots) so the model is mid-hop/facing.
@@ -73,9 +78,15 @@ func _on_post_draw() -> void:
 
 func _save(name: String) -> void:
 	var img := get_root().get_texture().get_image()
-	if img != null:
-		img.save_png("%s/%s.png" % [DIR, name])
-		print("saved ", name, " frame=", _frame, " player=", _player != null)
+	if img == null:
+		return
+	var dir := _shot_dir()
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := "%s/%s.png" % [dir, name]
+	if img.save_png(path) != OK:
+		push_error("screenshot_hero: failed to save " + path)
+		return
+	print("saved ", name, " frame=", _frame, " player=", _player != null)
 
 # Nearest-to-start log: smallest cz (bottom river), tie-break x nearest board centre.
 func _pick_log(node: Node) -> Node:

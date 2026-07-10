@@ -28,8 +28,8 @@ const NATIVE_HEIGHT := {
 	"res://scripts/glbs/Boogeyman 01.glb": 113.1,
 	"res://scripts/Test Ch.glb": 41.3,
 	"res://scripts/glbs/goblin.glb": 0.96,  # 절차 복셀(build_goblin_glb.gd), export 시 AABB 실측.
-	"res://scripts/glbs/cart.glb": 1.59,    # 절차 성배마차(build_cart_glb.gd), export 시 AABB 실측.
-	"res://scripts/glbs/Healer 01.glb": 48.43,  # 주인공 힐러(Idle 정착 실측, Warrior/Wizard와 같은 리그 스케일).
+	"res://scripts/glbs/cart.glb": 1.59,    # procedural grail wagon (build_cart_glb.gd); AABB measured at export.
+	"res://scripts/glbs/Healer 01.glb": 48.43,  # hero healer (measured at settled Idle pose; same rig scale as Warrior/Wizard).
 }
 const FALLBACK_NATIVE_H := 45.0
 const DEFAULT_IDLE := ["Idle", "Idle01", "Idle02"]
@@ -50,6 +50,24 @@ static func set_sun_direction(direction: Vector3) -> void:
 # 일어나므로 두 Dictionary는 별도 락이 필요 없다.
 static var _cache: Dictionary = {}       # glb_path -> PackedScene(로드 완료본)
 static var _requested: Dictionary = {}   # glb_path -> true(스레드 요청 발행됨)
+static var _load_failed: Dictionary = {} # glb_path -> true (load attempted and failed; memoized)
+
+# True when the glb at path can ACTUALLY be loaded — not merely present on disk.
+# ResourceLoader.exists() stays true while the imported artifact is missing or
+# corrupt (the committed .import sidecar is enough), so callers that must predict
+# a build() fallback — e.g. Log matching the player's billboard branch — need a
+# real load attempt. Successful loads land in _cache (shared with build(), so the
+# later real consumer pays nothing extra); failures are memoized so a broken
+# asset is not re-loaded once per caller.
+static func scene_loadable(glb_path: String) -> bool:
+	if _cache.has(glb_path):
+		return true
+	if _load_failed.has(glb_path):
+		return false
+	if not ResourceLoader.exists(glb_path) or _resolve_scene(glb_path) == null:
+		_load_failed[glb_path] = true
+		return false
+	return true
 
 # 씬 로드 시 호출: paths의 glb를 백그라운드 스레드 로드로 예열한다.
 # 이미 캐시됐거나 요청 중이거나 디스크에 없는 경로는 건너뛴다(툴/헤드리스에서도 안전).
@@ -75,7 +93,13 @@ static func _resolve_scene(glb_path: String) -> PackedScene:
 		return _cache[glb_path]
 	if _requested.has(glb_path):
 		var status := ResourceLoader.load_threaded_get_status(glb_path)
-		if status == ResourceLoader.THREAD_LOAD_LOADED or status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		# On web (single-threaded wasm, thread_support=false) a blocking
+		# load_threaded_get on an in-progress request can stall or hang the page:
+		# collect only finished requests there and fall through to the direct
+		# synchronous load() below otherwise.
+		var collectable := status == ResourceLoader.THREAD_LOAD_LOADED \
+			or (status == ResourceLoader.THREAD_LOAD_IN_PROGRESS and not OS.has_feature("web"))
+		if collectable:
 			var res = ResourceLoader.load_threaded_get(glb_path)  # IN_PROGRESS면 완료까지 블록.
 			_requested.erase(glb_path)  # 요청 슬롯 소비됨 → 이후엔 캐시가 진실.
 			if res is PackedScene:
@@ -232,7 +256,7 @@ static func make_sprite_shadow(tex: Texture2D, world_size: float, fit: String = 
 	return s
 
 # 루프 재생: names 중 처음 존재하는 클립을 LOOP로 재생. 없으면 첫 클립. 반환=재생한 이름.
-# blend >= 0이면 그 시간(초)만큼 크로스페이드한다(Idle↔이동 전환을 부드럽게). 기본 -1=엔진 기본.
+# blend >= 0 crossfades over that many seconds (smooths Idle<->move transitions). Default -1 = engine default.
 static func play_loop(ap: AnimationPlayer, names: Array, blend: float = -1.0) -> String:
 	for n in names:
 		if ap.has_animation(n):

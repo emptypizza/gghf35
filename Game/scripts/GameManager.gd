@@ -76,12 +76,14 @@ func _ready() -> void:
 func _warm_character_meshes() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
+	if OS.has_feature("web"):
+		return  # single-threaded wasm build (thread_support=false): a threaded warm can stall or hang
 	var warm_paths: Array = []
 	for hero in HeroRoster.all():
 		warm_paths.append(hero.glb)
 	warm_paths.append(Enemy.ENEMY_STRONG_GLB)
-	warm_paths.append("res://scripts/glbs/cart.glb")  # 성배마차 glb(작아서 부담 없음, 캐시 채워 두기).
-	warm_paths.append(Player.HEALER_GLB)  # 주인공 Healer glb — 첫 스폰 히칭 제거(첫 프레임 진입감 개선).
+	warm_paths.append("res://scripts/glbs/cart.glb")  # grail wagon glb (small, cheap to preload; fills the cache).
+	warm_paths.append(Player.HEALER_GLB)  # hero Healer glb — removes the first-spawn hitch (smoother first-frame entry).
 	CharacterMesh.warm(warm_paths)
 
 func _spawn_actors() -> void:
@@ -352,9 +354,12 @@ func _process(delta: float) -> void:
 	if _state != State.PLAYING:
 		return  # a mid-frame drown loss froze actors; skip the spawn/combat tick this frame
 	if not _drowning_frame:
-		_drown_timer = 0.0          # 물 밖으로 나오면 잠김 타이머·첨벙 주기 리셋 + hop 잠금 해제
+		# No drown drain this frame: reset the submerge/splash pacing timers.
+		# The swim hop-lock is NOT touched here — WaterResolver owns its lifecycle
+		# (latched mid-air on a voluntary hop into open water, released on a safe
+		# cell or when a log catches the player).
+		_drown_timer = 0.0
 		_splash_fx_timer = 0.0
-		_player.set_swimming(false)
 	# 물에 빠지기 직전 마지막으로 밟고 있던 안전 셀(땅·다리)을 기억 → 익사 시 그 칸으로 넉백.
 	# 익사 칸(다리 밖 강물)에 있는 동안엔 갱신하지 않아 "물 들어오기 전 땅"이 보존된다.
 	if not LaneConfig.is_drown_cell(_player.cx, _player.cz):
@@ -478,13 +483,18 @@ func _update_progress_hud() -> void:
 	_hud.set_score(score, _best)
 
 func _drown_player(_cz: int, delta: float) -> void:
-	# 물에 잠겨 있는 동안: 좌상단 호위(Grail) HP를 조금씩 부드럽게 깎는다.
-	# 잠긴 동안 hop을 잠가(swimming) 연속 hop으로 강을 걸어 건너는 치즈를 차단한다 —
-	# 통나무가 구해 주거나 구조 넉백으로 안전 셀에 닿으면 _process가 잠금을 푼다.
+	# While submerged: softly drain the escort (Grail) HP shown top-left.
+	# The swim hop-lock is NOT latched here — only WaterResolver's voluntary
+	# hop-into-open-water path locks hops (chain-hop cheese guard). Forced entries
+	# (knockback into water, log carried past the board edge) drain without the
+	# lock so a self-rescue hop stays available.
 	_drowning_frame = true
-	_player.set_swimming(true)
 	_drown_timer += delta
 	_grail.drain(WATER_DROWN_DPS * delta)
+	if _state != State.PLAYING:
+		# Lethal drain: died -> _on_lose already ran synchronously inside drain().
+		# No splash SFX/particles/camera shake/rescue reset on a finished game.
+		return
 	# 첨벙 연출/사운드는 주기적으로만(첫 잠김 프레임엔 즉시).
 	_splash_fx_timer -= delta
 	if _splash_fx_timer <= 0.0:

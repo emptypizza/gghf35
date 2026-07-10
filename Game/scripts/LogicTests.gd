@@ -185,8 +185,8 @@ func _ready() -> void:
 	_check("hud-result-buttons-emit", res_fired["retry"] and res_fired["menu"])
 	hud.hide_result()
 	_check("hud-result-hidden", not hud.result_visible())
-	# MEDIUM-UI-9 — 일시정지 중 영웅 카드 탭은 소환 토글을 쏘지 않는다(Hud는 PROCESS_MODE_ALWAYS라
-	# pause 중에도 버튼이 눌린다 — 스와이프와 동일하게 _paused로 게이트). 해제 후엔 정상 emit.
+	# MEDIUM-UI-9 — hero card taps while paused must not fire the summon toggle (Hud is PROCESS_MODE_ALWAYS
+	# so buttons still press during pause — gate on _paused like swipes). Emits normally after unpause.
 	var pg_toggles := {"n": 0}
 	hud.hero_summon_toggled.connect(func(_i: int) -> void: pg_toggles["n"] += 1)
 	var pg_btn: Button = null
@@ -292,6 +292,7 @@ func _ready() -> void:
 	var cb_player := Player.new()
 	add_child(cb_player)
 	var cb_grail := Grail.new()  # not in tree; hp defaults to 0.0 so set it per-test.
+	cb_grail.hp = cb_grail.max_hp  # resolve() bails on a dead grail (hp<=0), so a live grail is required.
 
 	# 1) Weak mob (hp 1) inside HIT_DISTANCE (0.6) of the player: dies, leaves the array, one kill,
 	#    player knocked back one tile away from the enemy (+x enemy -> player pushed to -x).
@@ -395,29 +396,53 @@ func _ready() -> void:
 	wlog.free()
 	wp.free()
 
-	# MEDIUM-2 — 물 위 hop 체이닝 치즈 차단: hop 중에도 논리 셀(목적지)이 익사 칸이면 익사가
-	# 계속 판정되고(타이머 리셋 불가), swimming(익사 중) 동안 try_hop이 잠긴다.
+	# MEDIUM-2 — chain-hop cheese guard: a voluntary hop toward an open drown cell
+	# latches the swim hop-lock IMMEDIATELY (mid-air, so the chained follow-up hop
+	# is refused), but the drown callback must NOT fire before touchdown — no
+	# mid-air HP drain / splash.
 	var hc_prev_mute := AudioManager.is_muted()
-	AudioManager._muted = true  # try_hop의 "hop" SFX — 종료 직전 재생 경고 회피(HUD 테스트와 동일 요령).
+	AudioManager._muted = true  # try_hop plays the "hop" SFX — avoid the exit-time audio warning.
 	var hcp := Player.new()
-	add_child(hcp)  # try_hop의 create_tween은 트리 필요.
+	add_child(hcp)  # try_hop's create_tween needs the tree.
 	hcp.cx = 2
 	hcp.cz = 5
 	hcp.position = GridUtil.cell_to_world(2, 5, 0.0)
-	hcp.try_hop(0, 1)  # (2,6) = 다리 밖 강물로 hop → 공중에서도 익사 판정이 잡혀야 한다.
+	hcp.try_hop(0, 1)  # hop into (2,6) = open river water outside the bridge.
 	var hc_drowns := {"n": 0}
 	var hc_on_drown := func(_cz: int, _d: float) -> void: hc_drowns["n"] += 1
 	WaterResolver.update(hcp, [], 0.05, hc_on_drown)
-	_check("water-hop-chain-drowns", hcp.is_hopping() and hc_drowns["n"] == 1)
-	# 착지 지점에 통나무가 있으면 hop 중이라도 익사 아님(통나무가 받아 준다 — 통나무 징검다리 유지).
-	var hclog := Log.new()
-	hclog.init(6, 1, 1.2, 2.6, 2.0)  # cz 6, x=2 중앙 → 착지 칸(2,6)을 덮는다.
-	hc_drowns["n"] = 0
-	WaterResolver.update(hcp, [hclog], 0.05, hc_on_drown)
-	_check("water-hop-to-log-safe", hc_drowns["n"] == 0)
-	hclog.free()
+	_check("water-hop-chain-drowns", hcp.is_hopping() and hcp._swimming and hc_drowns["n"] == 0)
+	# Touchdown into open water: the drown flow starts only now (drain counts from
+	# touchdown), and the mid-air swim latch still blocks the chained follow-up hop.
+	hcp._hopping = false
+	WaterResolver.update(hcp, [], 0.05, hc_on_drown)
+	_check("water-hop-drains-from-touchdown", hc_drowns["n"] == 1)
+	hcp.try_hop(0, 1)
+	_check("water-swim-latch-blocks-chain-hop", hcp.cz == 6 and not hcp.is_hopping())
 	hcp.free()
-	# swimming 잠금: 익사 중엔 hop이 무시되고(연속 hop 탈출 불가), 잠금이 풀리면 다시 hop 가능.
+	# A hop whose destination is covered by a log takes zero drain during the hop
+	# (and no latch), and at touchdown the log catches the player: the carrier
+	# branch rides and releases any swim lock (log stepping stones stay intact).
+	var hcp2 := Player.new()
+	add_child(hcp2)
+	hcp2.cx = 2
+	hcp2.cz = 5
+	hcp2.position = GridUtil.cell_to_world(2, 5, 0.0)
+	hcp2.try_hop(0, 1)
+	var hclog := Log.new()
+	hclog.init(6, 1, 1.2, 2.6, 2.0)  # cz 6, centered on x=2 -> covers the landing cell (2,6).
+	hc_drowns["n"] = 0
+	WaterResolver.update(hcp2, [hclog], 0.05, hc_on_drown)
+	_check("water-hop-to-log-safe", hc_drowns["n"] == 0 and not hcp2._swimming)
+	hcp2._hopping = false
+	hcp2.position = GridUtil.cell_to_world(2, 6, 0.0)
+	hcp2._swimming = true  # even a stale latch must be released by the carrier branch.
+	WaterResolver.update(hcp2, [hclog], 0.05, hc_on_drown)
+	_check("water-hop-log-touchdown-rides",
+		hc_drowns["n"] == 0 and not hcp2._swimming and hcp2.position.x > 2.0)
+	hclog.free()
+	hcp2.free()
+	# swimming lock: hops are ignored while drowning (no chain-hop escape); once the lock releases, hopping works again.
 	var swp := Player.new()
 	add_child(swp)
 	swp.cx = 2
@@ -429,30 +454,58 @@ func _ready() -> void:
 	swp.try_hop(0, 1)
 	_check("water-rescue-unlocks-hop", swp.cz == 7 and swp.is_hopping())
 	swp.free()
+	# Forced drown entries never lock the hop: a log carrying the player past the
+	# board edge drains (drowned callback fires) but try_hop stays available for a
+	# self-rescue jump back onto the board.
+	var cep := Player.new()
+	add_child(cep)
+	cep.cz = 6
+	cep.cx = GridUtil.COLS - 1
+	cep.position = Vector3(float(GridUtil.COLS - 1) + 0.58, 0.0, 6.0)  # riding at the right board edge.
+	var celog := Log.new()
+	celog.init(6, 1, 1.2, 2.6, float(GridUtil.COLS - 1) + 0.5)  # covers the player's x; drifting outward.
+	hc_drowns["n"] = 0
+	WaterResolver.update(cep, [celog], 0.05, hc_on_drown)
+	_check("water-carrier-edge-drain-keeps-hop", hc_drowns["n"] == 1 and not cep._swimming)
+	cep.try_hop(0, 1)
+	_check("water-carrier-edge-hop-available", cep.is_hopping() and cep.cz == 7)
+	celog.free()
+	cep.free()
 	AudioManager._muted = hc_prev_mute
 
-	# MEDIUM-3 — 넉백은 지상 적을 익사 칸(다리 밖 강물)으로 절대 밀어 넣지 않는다
-	# (밀리면 ground_step의 물 위 분기로 강을 걸어 건너게 된다). 다리 칸·비행 적은 기존대로.
-	var kb_grail := Grail.new()  # Enemy.init 요구(이 경로에선 역참조 안 함). 트리 밖.
+	# MEDIUM-3 — knockback must never push a ground enemy onto a drown cell (open river outside the bridge)
+	# (if pushed, ground_step's on-water branch would walk it across the river). Bridge cells and flying enemies unchanged.
+	var kb_grail := Grail.new()  # required by Enemy.init (never dereferenced on this path). Outside the tree.
 	var kbe := Enemy.new()
-	kbe.init(kb_grail, Vector2i(2, 5), 1)  # 트리 밖 → _ready가 안 돌아 _flying=false 기본 유지.
-	kbe.knockback(Vector3(0, 0, 1))        # +z = 강 행 6의 개수면 쪽으로 민다.
+	kbe.init(kb_grail, Vector2i(2, 5), 1)  # outside the tree -> _ready never runs, so _flying keeps its false default.
+	kbe.position = GridUtil.cell_to_world(2, 5, 0.0)  # out of tree, _ready didn't run: set the occupied position by hand.
+	kbe.knockback(Vector3(0, 0, 1))        # +z = push toward the open-water side of river row 6.
 	_check("knockback-no-water-for-ground", kbe._cell == Vector2i(2, 5) and kbe.stun > 0.0)
+	# A cancelled knockback must never advance the enemy toward the grail: while a
+	# step is in flight, _cell is already the NEXT path cell, so the cancel snaps
+	# to the cell the body actually occupies instead of that destination.
+	var kbe4 := Enemy.new()
+	kbe4.init(kb_grail, Vector2i(2, 5), 1)  # _cell = next path cell (toward river row 6)
+	kbe4.position = Vector3(2.0, 0.0, 4.2)  # body still between rows 4 and 5
+	kbe4.knockback(Vector3(0, 0, 1))        # push destination (2,6) is water -> cancelled
+	_check("knockback-cancel-no-forward-teleport",
+		kbe4._cell == Vector2i(2, 4) and kbe4.stun > 0.0 and kbe4.position.z < 4.5)
+	kbe4.free()
 	var kbe2 := Enemy.new()
 	kbe2.init(kb_grail, Vector2i(LaneConfig.bridge_center(), 5), 1)
-	kbe2.knockback(Vector3(0, 0, 1))       # 온전한 다리 칸으로는 밀려도 된다(보행 가능 지형).
+	kbe2.knockback(Vector3(0, 0, 1))       # being pushed onto an intact bridge cell is fine (walkable terrain).
 	_check("knockback-bridge-allowed", kbe2._cell == Vector2i(LaneConfig.bridge_center(), 6))
 	var kbe3 := Enemy.new()
 	kbe3.init(kb_grail, Vector2i(2, 5), 1)
 	kbe3._flying = true
-	kbe3.knockback(Vector3(0, 0, 1))       # 비행 적은 물 위로 밀려도 무방(물 위 직진 계약).
+	kbe3.knockback(Vector3(0, 0, 1))       # flying enemies may be pushed over water (straight-over-water contract).
 	_check("knockback-flying-keeps-push", kbe3._cell == Vector2i(2, 6))
 	kbe.free()
 	kbe2.free()
 	kbe3.free()
 
-	# LOW-5 — 강한 적 스프라이트 폴백은 절대 비행(bat) 구성이 나오지 않는다(강한 적 물 우회 계약).
-	# 랜덤 선택이라 반복 표집(구 코드는 30회면 ~99.98% 확률로 bat이 잡혀 FAIL).
+	# LOW-5 — the strong-enemy sprite fallback must never produce a flying (bat) config (strong enemies path around water).
+	# Selection is random, so sample repeatedly (the old code picked bat within 30 tries with ~99.98% probability and FAILed).
 	var sf_ok := true
 	for _sfi in range(30):
 		var sfe := Enemy.new()
@@ -463,9 +516,9 @@ func _ready() -> void:
 	_check("strong-fallback-never-flies", sf_ok)
 	kb_grail.free()
 
-	# MEDIUM-1 — 종료 프리즈 시 무적 깜빡임 정리: freeze()가 blink 중이던 _body를 강제 표시하고
-	# 무적을 비워, 마차가 투명한 채 얼어붙지 않는다(승/패/치명타 모두 _freeze_actors 경유).
-	var gf := Grail.new()  # 트리 밖(_ready 메시 빌드 회피) — _body를 손으로 꽂아 blink 상태만 재현.
+	# MEDIUM-1 — invincibility-blink cleanup on the end freeze: freeze() forces a mid-blink _body visible and
+	# clears invincibility, so the wagon never freezes while invisible (win/lose/lethal hit all go through _freeze_actors).
+	var gf := Grail.new()  # outside the tree (avoids the _ready mesh build) — inject _body by hand to reproduce just the blink state.
 	var gf_body := Node3D.new()
 	gf._body = gf_body
 	gf._invincible = 1.0
@@ -475,32 +528,38 @@ func _ready() -> void:
 	gf.free()
 	gf_body.free()
 
-	# LOW-7 — Player.freeze(): 이동(Run) 루프 상태를 정리하고 _process를 꺼서 결과 화면에서
-	# 제자리 Run이 남지 않는다.
+	# LOW-7 — Player.freeze(): clears the move (Run) loop state and disables _process so no
+	# in-place Run loop lingers on the results screen. freeze() also kills the in-flight movement tween so a
+	# mid-hop hero cannot keep sliding across the result screen.
+	var fz_prev_mute := AudioManager.is_muted()
+	AudioManager._muted = true  # try_hop plays the "hop" SFX — avoid the exit-time audio warning.
 	var fzp := Player.new()
 	add_child(fzp)
 	fzp._moving = true
+	fzp.try_hop(0, 1)  # start an in-flight position tween, then freeze mid-hop.
 	fzp.freeze()
-	_check("player-freeze-stops-run", not fzp._moving and not fzp.is_processing())
+	_check("player-freeze-stops-run", not fzp._moving and not fzp.is_processing()
+		and fzp._move_tween != null and not fzp._move_tween.is_valid())
 	fzp.free()
+	AudioManager._muted = fz_prev_mute
 
-	# LOW-4 — 성배 치명타 순서: hit/kill 콜백(사운드·코인)이 died(패배 처리·세이브 commit)보다
-	# 먼저 실행돼, 마지막 코인이 commit에 포함되고 SFX가 패배 징글 뒤로 밀리지 않는다.
+	# LOW-4 — lethal grail hit ordering: hit/kill callbacks (sound, coin) run before died (defeat
+	# handling, save commit), so the final coin is included in the commit and the SFX is not pushed after the defeat jingle.
 	var od_order: Array = []
-	var od_grail := Grail.new()  # 트리 밖, hp 1 → 이번 히트가 치명타.
+	var od_grail := Grail.new()  # outside the tree, hp 1 -> this hit is lethal.
 	od_grail.hp = 1.0
 	od_grail.died.connect(func() -> void: od_order.append("died"))
 	var od_player := Player.new()
 	add_child(od_player)
-	od_player.position = Vector3(10.0, 0.0, 10.0)  # 성배(원점)에서 멀리.
+	od_player.position = Vector3(10.0, 0.0, 10.0)  # far from the grail (origin).
 	od_player.cx = 10
 	od_player.cz = 10
 	var od_e := Enemy.new()
 	od_e.init(od_grail, Vector2i(0, 0), 1)
-	add_child(od_e)  # 트리 안 → resolve의 e.global_position 유효.
+	add_child(od_e)  # inside the tree -> resolve's e.global_position is valid.
 	od_e.hp = 1
 	od_e.stun = 0.0
-	od_e.position = Vector3(0.3, 0.0, 0.0)  # 성배 위치(원점)와 0.3 < HIT_DISTANCE.
+	od_e.position = Vector3(0.3, 0.0, 0.0)  # 0.3 < HIT_DISTANCE from the grail position (origin).
 	var od_arr: Array = [od_e]
 	CombatResolver.resolve(od_arr, od_player, od_grail,
 		func(_p: Vector3) -> void: od_order.append("killed"),
@@ -508,6 +567,40 @@ func _ready() -> void:
 	_check("combat-lethal-hit-order", od_order == ["damaged", "killed", "died"])
 	od_player.free()
 	od_grail.free()
+
+	# Lethal loop guard: once the grail dies mid-resolve, the loop stops — the
+	# second adjacent enemy fires no extra kill/damage/died on the finished game.
+	var lg_counts := {"died": 0, "killed": 0, "damaged": 0}
+	var lg_grail := Grail.new()  # out of tree, hp 1 -> the first hit is lethal.
+	lg_grail.hp = 1.0
+	lg_grail.died.connect(func() -> void: lg_counts["died"] += 1)
+	var lg_player := Player.new()
+	add_child(lg_player)
+	lg_player.position = Vector3(10.0, 0.0, 10.0)  # far from the grail (origin).
+	lg_player.cx = 10
+	lg_player.cz = 10
+	var lg_e1 := Enemy.new()
+	lg_e1.init(lg_grail, Vector2i(0, 0), 1)
+	add_child(lg_e1)
+	lg_e1.hp = 1
+	lg_e1.stun = 0.0
+	lg_e1.position = Vector3(0.3, 0.0, 0.0)
+	var lg_e2 := Enemy.new()
+	lg_e2.init(lg_grail, Vector2i(0, 0), 1)
+	add_child(lg_e2)
+	lg_e2.hp = 1
+	lg_e2.stun = 0.0
+	lg_e2.position = Vector3(0.0, 0.0, 0.3)
+	var lg_arr: Array = [lg_e1, lg_e2]  # resolve iterates from the back: lg_e2 lands the lethal hit.
+	CombatResolver.resolve(lg_arr, lg_player, lg_grail,
+		func(_p: Vector3) -> void: lg_counts["killed"] += 1,
+		func() -> void: lg_counts["damaged"] += 1)
+	_check("combat-stops-after-grail-death",
+		lg_counts["died"] == 1 and lg_counts["killed"] == 1 and lg_counts["damaged"] == 1
+		and lg_arr.size() == 1)
+	lg_player.free()
+	lg_e1.free()  # lg_e2 was consumed (queue_free) by the lethal hit.
+	lg_grail.free()
 
 	# SaveManager 값별 타입 검증 병합(순수 함수, 파일 I/O 없음) — 오염된 저장값이
 	# 크래시로 이어지지 않고 디폴트로 폐기되는지, 유효 저장값은 그대로 반영되는지.

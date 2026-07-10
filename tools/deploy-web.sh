@@ -17,8 +17,16 @@ GODOT="/opt/homebrew/bin/godot"
 SITE_ID="06539568-b907-481c-8532-780e48acb681"   # magrous-story
 OUT="$ROOT/Game/build/web"
 
+# Validate arguments before exporting/deploying: exactly zero args (prod deploy)
+# or the single literal --draft (preview). Anything else — a typo like --dratf or
+# a bare "draft" — must fail here rather than silently deploy to production.
 PROD_FLAG="--prod"
-[ "${1:-}" = "--draft" ] && PROD_FLAG=""
+if [ "$#" -eq 1 ] && [ "$1" = "--draft" ]; then
+  PROD_FLAG=""
+elif [ "$#" -ne 0 ]; then
+  echo "usage: tools/deploy-web.sh [--draft]" >&2
+  exit 1
+fi
 
 # 1) Clean export — an emptied dir guarantees no stale files ride along.
 rm -rf "$OUT"

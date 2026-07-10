@@ -15,10 +15,10 @@ var _bob_phase: float = 0.0
 
 const _MARGIN := 1.6  # 보드 밖으로 완전히 나갔다가 반대편에서 재진입
 
-# 3D 통나무 glb(build_log_glb.gd). 길이축(x)만 인스턴스 스케일 — 원기둥이라 단면 왜곡 없음.
+# 3D log glb (build_log_glb.gd). Only the length axis (x) is instance-scaled — a cylinder, so no cross-section distortion.
 const LOG_GLB := "res://scripts/glbs/log.glb"
-const LOG_NATIVE_LEN := 1.05   # log.glb x-span 실측(빌더가 print). scale.x = length / 이 값.
-const LOG_Y := 0.10            # 물에 반쯤 잠긴 느낌(중심 y — 반경 0.28이라 바닥이 물 밑으로).
+const LOG_NATIVE_LEN := 1.05   # measured log.glb x-span (printed by the builder). scale.x = length / this value.
+const LOG_Y := 0.10            # half-submerged look (center y — radius 0.28 puts the bottom below the water).
 
 func init(row: int, drift_dir: int, drift_speed: float, span: float, start_x: float) -> void:
 	cz = row
@@ -35,11 +35,11 @@ func _build_visual() -> void:
 	_body = Node3D.new()
 	add_child(_body)
 
-	# 1순위: 3D 통나무 glb. 길이축(x)만 스케일하고 물에 반쯤 잠긴 y로 배치. 실패 시 빌보드→프리미티브.
+	# First choice: 3D log glb. Scale only the length axis (x), placed at a half-submerged y. On failure: billboard -> primitive.
 	if _try_glb_log():
 		return
 
-	# 2순위: 빌보드 통나무 스프라이트(있으면). 폭을 통나무 길이에 맞춘다. 없으면 프리미티브 폴백.
+	# Second choice: billboard log sprite (if present). Width matches the log length. Otherwise primitive fallback.
 	var sprite := CharacterMesh.build_billboard("res://scripts/gen/props/log.png", length, "width")
 	if sprite != null:
 		sprite.position = Vector3(0, 0.34, 0)
@@ -90,10 +90,20 @@ func _build_visual() -> void:
 	top.position = Vector3(0, 0.30, 0)
 	_body.add_child(top)
 
-# 3D 통나무 glb를 실어 붙인다. 길이축(x)만 신축(원기둥이라 왜곡 없음), 물에 반쯤 잠긴 y로 배치.
-# 모든 자식 회전이 90° 배수(축 정렬)라 루트에 비균일 스케일을 걸어도 shear 없이 순수 축별 스케일이 된다.
-# 실패(파일 없음/로드 실패) 시 false → 호출부가 빌보드→프리미티브로 폴백한다.
+# Loads and attaches the 3D log glb. Stretches only the length axis (x) (a cylinder, so no distortion), placed at a half-submerged y.
+# All child rotations are multiples of 90 degrees (axis-aligned), so a non-uniform root scale stays pure per-axis with no shear.
+# On failure (missing file / load error) returns false -> the caller falls back to billboard -> primitive.
 func _try_glb_log() -> bool:
+	# LAYERING CONTRACT: logs spawn before the player builds its visual, so we can't
+	# ask the player which branch it took. If the hero glb fails to load, Player falls
+	# back to the knight billboard sprite, which relies on the billboard log branch
+	# (blend queue, no depth write, PRIORITY_LOG < PRIORITY_PLAYER) to always render
+	# beneath it. An opaque depth-writing glb log would depth-clip that sprite, so we
+	# predict via CharacterMesh.scene_loadable — a real (memoized, cache-shared) load
+	# attempt, because ResourceLoader.exists() stays true for corrupt/LFS-stub assets
+	# whose .import sidecar is committed — and fall back alongside the player.
+	if not CharacterMesh.scene_loadable(Player.HEALER_GLB):
+		return false
 	if not ResourceLoader.exists(LOG_GLB):
 		return false
 	var packed = load(LOG_GLB)
@@ -103,7 +113,16 @@ func _try_glb_log() -> bool:
 	if inst == null or not (inst is Node3D):
 		return false
 	var m := inst as Node3D
-	m.scale = Vector3(length / LOG_NATIVE_LEN, 1.0, 1.0)  # 길이만 신축(폭=실측 반경 유지, 게임플레이 차지 폭 불변)
+	m.scale = Vector3(length / LOG_NATIVE_LEN, 1.0, 1.0)  # stretch length only (width = measured radius kept; gameplay occupied width unchanged)
+	# The barrel is a round cylinder along X, so stretching X keeps it round — but the
+	# knot stubs (knotTop/knotSide) are cylinders whose axes are Y/Z: their circular
+	# cross-sections lie in the X plane and the root's X stretch would squash them into
+	# ellipses. Counter-scale each knot's local X so cross-sections stay round while
+	# the barrel still stretches (knot positions still spread along the barrel).
+	for knot in m.find_children("knot*", "", true, false):
+		var knot3d := knot as Node3D
+		if knot3d != null:
+			knot3d.scale.x *= LOG_NATIVE_LEN / length
 	m.position = Vector3(0.0, LOG_Y, 0.0)
 	_body.add_child(m)
 	return true
