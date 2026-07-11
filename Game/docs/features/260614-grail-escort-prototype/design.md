@@ -123,7 +123,7 @@ created: 2026-06-14
     잠김이 이어지는 동안 `WATER_SPLASH_INTERVAL` 주기로만 재생(재착지마다 리트리거 스팸 제거).
 - 성배마차는 물 면역(마법 호위 대상, 다리로 강을 건넌다). 물/통나무 익사는 **용사 전용 위험**(익사 시 호위 HP 점진 감소).
 - **적의 강 횡단**(2026-06-30): 지상 적은 더 이상 물 위를 직진하지 않는다. 앞에 강이 끼면(`river_between`) 다리 열(중앙 ±`BRIDGE_HALF`)로 수평 우회한 뒤 다리 위에서 강을 건넌다(`LaneConfig.ground_step`). 다리 위 같은 행에서의 좌우 이동은 진동 없이 수평 스텝으로 처리. **박쥐(`gen/bat/`)만 비행(`_flying`)** — 물 위를 직진하며 시각적으로 살짝 떠 있다(그림자는 지면 유지 → 부양감).
-- 적 종류: 잡몹 HP 1(기존 크기/속도), 강한 적 HP 2~3(더 큰 어두운 보라색, 약간 느림). 잡몹 스프라이트 4종(고블린/슬라임/스켈레톤/박쥐) 랜덤. **고블린은 좌측을 바라보도록 시트를 셀별 좌우 반전**(2026-06-30).
+- 적 종류: 잡몹 HP 1(기존 크기/속도), 강한 적 HP 2~3(더 큰 어두운 보라색, 약간 느림). 잡몹 스프라이트 4종(고블린/슬라임/스켈레톤/박쥐) 랜덤. **고블린은 좌측을 바라보도록 시트를 셀별 좌우 반전**(2026-06-30). **고블린·슬라임 종은 절차 복셀 glb로 3D 승격**(슬라임=주먹밥 슬라임, 2026-07-11 — §6).
 - HP 0 → `GameOver`. 성배 `z=GridUtil.Rows - 1` 도달 → `Win`. 패배/승리 확정 시 성배·용사·적의 진행을 정지하고 `Hud`가 **중앙 결과 오버레이**를 띄운다(§5의 화면 흐름 참조).
 - **게임오버 프레임 가드**(2026-07-03): 패배는 프레임 중간에도 날 수 있다(익사 → `Grail.drain` → `died` → `_on_lose`, 또는 성배 피격 → `died`). 그래서 `GameManager._process`는 상단 1회뿐 아니라 `WaterResolver.update`·`CombatResolver.resolve` **직후에도** `_state != PLAYING`을 재검사해, 같은 프레임의 스폰 tick·전투 resolve·코인 적립이 끝난 게임에서 돌지 않게 막는다(이전엔 그 프레임에 스폰된 적이 `_freeze_actors` 순회 이후 추가돼 얼지 않고 게임오버 화면 위를 돌아다녔다). 사후 입력도 차단: 홉 제스처(`hop_requested`)·호위 소환/해제(`_toggle_escort`)는 `_state == PLAYING`일 때만 수행하며, 키보드 홉은 `_freeze_actors`가 `Player`를 멈춰서 이미 차단된다.
 - **프리즈 상태 정리(2026-07-09, 2026-07-10 보강)**: `_freeze_actors`는 단순 `set_process(false)` 대신 `Grail.freeze()`(무적 깜빡임 정리 — blink로 숨겨진 `_body`를 강제 표시, 안 하면 ~50% 확률로 마차가 투명한 채 결과 화면에 얼어붙음)와 `Player.freeze()`(이동 Run 루프 → Idle 복귀 — 안 하면 결과 화면 내내 제자리 뜀)를 호출한다. `Player.freeze()`는 **진행 중 이동 트윈도 kill한다** — `try_hop` 위치 트윈·`_hop_arc` 아크/스쿼시·`knockback`·`splash_reset` 트윈을 멤버로 들고 있다가 유효한 것을 모두 끊고 모델 포즈(y/scale)를 정착시킨다(안 하면 게임오버 순간 이동 중이던 용사가 결과 화면 위를 계속 미끄러지거나 스쿼시가 찌그러진 채 남음). 승리(`reached_goal`)/드레인 패배/치명타 패배 세 경로 모두 `_on_win`/`_on_lose` → `_freeze_actors`를 지나므로 공통 커버.
@@ -162,7 +162,7 @@ Game/
     Enemy.gd             # 연속 직각 그리드 추적(스테이지 속도배수, 지상=LaneConfig.ground_step로 강은 다리 우회 / 박쥐=_flying 물 위 직진+부양), 충돌 판정(1칸 넉백 — 지상 적은 익사 칸으로 안 밀리고, 취소 시 점유 셀로 스냅). 메시=일반몹→스프라이트 4종 랜덤(고블린 `gen/goblin/`은 higgsfield 생성 로우폴리 3D를 게임 카메라 부감(~35°) 각도로 렌더한 빌보드 시트, 2×2 호흡 idle, 진행 x부호로 `flip_h`) / 강한적→Boogeyman glb(스프라이트 폴백은 bat 제외 — 지상 계약 유지), 폴백=프리미티브
     Hud.gd               # 목업 HUD: 상단(Guardian/HP바/스코어/BEST/코인) + 하단 영웅카드(포트레이트 `assets/portraits/<id>.png`(higgsfield 생성 로우폴리 카드아트)·없으면 역할아이콘 폴백, 탭=호위 NPC 소환/해제(일시정지 중 무시), 카드에 소환/호위 중 표식 → hero_summon_toggled) + 스와이프/드래그. OS 이모지→노드 아이콘(Polygon2D 검/하트/지팡이, 드로운 금화). (편집 패널·hero_selected는 제거됨)
     WindowFit.gd         # autoload: 데스크톱 창을 9:16으로 리사이즈(모바일/헤드리스 비활성)
-    LogicTests.gd        # GridUtil + LaneConfig(강 우회 ground_step 포함) + Log/강 + 적·기사 스프라이트 + 물셰이더/MoveGuide + 로스터/보드해시/HUD카드/결과 오버레이(+일시정지 카드 탭 게이트) + 코어 전투/성배 피해(치명타 콜백 순서·치명 후 루프 중단)/익사 라이브 경로(공중 잠금·착지부터 드레인·캐리어 해제/자력 탈출·swimming 잠금·넉백 물 가드(점유 셀 스냅)·프리즈 정리+트윈 kill) + 세이브 병합 + 레벨 검증자/스폰 물 리젝트 + Spine 확장/스켈레톤 로드 헤드리스 셀프테스트, Tests.tscn으로 실행(전체 PASS 게이트)
+    LogicTests.gd        # GridUtil + LaneConfig(강 우회 ground_step 포함) + Log/강 + 적·기사 스프라이트 + 슬라임 glb(로드·텍스처 계약) + 물셰이더/MoveGuide + 로스터/보드해시/HUD카드/결과 오버레이(+일시정지 카드 탭 게이트) + 코어 전투/성배 피해(치명타 콜백 순서·치명 후 루프 중단)/익사 라이브 경로(공중 잠금·착지부터 드레인·캐리어 해제/자력 탈출·swimming 잠금·넉백 물 가드(점유 셀 스냅)·프리즈 정리+트윈 kill) + 세이브 병합 + 레벨 검증자/스폰 물 리젝트 + Spine 확장/스켈레톤 로드 헤드리스 셀프테스트, Tests.tscn으로 실행(전체 PASS 게이트)
 ```
 
 - **autoload 4종**(project.godot 순서): `SaveManager` → `StageState` → `AudioManager` → `WindowFit`. SaveManager를 먼저 둬 AudioManager가 사운드 설정을 읽을 수 있게 한다.
@@ -285,9 +285,19 @@ Game/
   - 적(**2026-07-02 종 단위 선택으로 재편**): 일반 몬스터는 `Enemy.SPECIES`(goblin/slime/skeleton/bat)에서
     종을 랜덤으로 고른 뒤, **그 종의 glb가 `glbs/`에 있으면 3D**(이동 방향 회전 + 절차 bob), 없으면 그 종의
     픽셀 시트(빌보드 2x2 idle)로 렌더한다 — 현재 **goblin은 절차 복셀 `goblin.glb`**(`tools/build_goblin_glb.gd`가
-    GLTF export로 생성, AI 생성물로 파일 교체 가능), 나머지 종은 시트라 다양성이 유지된다. **강한 적은
+    GLTF export로 생성, AI 생성물로 파일 교체 가능), **slime은 절차 복셀 `slime.glb`(주먹밥 슬라임, 2026-07-11)**,
+    나머지 종은 시트라 다양성이 유지된다. **강한 적은
     `Boogeyman 01.glb`**(크고 느림, 3D 메시, 이동 방향 회전 + 기절 흔들림). 종 에셋이 전무하면 Boogeyman
     재활용/프리미티브 박스 폴백.
+  - **2026-07-11 주먹밥 슬라임 glb화(SPECIES slime 슬롯)**: 컨셉아트(복셀 주먹밥 슬라임 — 왕눈이+글린트,
+    볼터치, 벌린 입, 분홍 발)를 `tools/build_slime_glb.gd`가 절차 복셀 **단일 ArrayMesh**(외부 면만, ~3k tri,
+    적 1마리=드로콜 1)로 조립해 `glbs/slime.glb`(+연어 토핑 변형 `slime_salmon.glb`, 미배선 스왑용)로
+    익스포트 — SPECIES 배선이 자동으로 집어 코드 무수정(goblin 선례). **색은 페이스당 1텍셀 아틀라스
+    텍스처로 베이크**: Godot glTF 임포터는 COLOR_0이 있어도 `vertex_color_use_as_albedo`를 켜지 않아
+    정점색만 실으면 인게임에서 흰 슬라임이 나온다(실측 함정 — 셀프테스트 `slime-glb-textured`가 계약 게이트).
+    native 높이 slime 0.75/salmon 1.0을 `CharacterMesh.NATIVE_HEIGHT`에 등록(target 0.9). 정적 메시라
+    Enemy 절차 bob이 생동감 담당. 검증: 셀프테스트 + `tools/screenshot_slime.gd`(라이브 게임에 종 리롤
+    주입 → 플레이 상태 캡처, xvfb/gl_compatibility 호환). 상세: `260711-onigiri-slime-glb/design.md`.
 
 ## 7. 실시간 루프
 
@@ -340,7 +350,7 @@ Game/
 - 엔진 **Godot 4.7** (`4.7.stable.mono`). GDScript 프로젝트라 **.NET / DOTNET_ROOT 불필요**(mono 빌드라도 C# 없이 구동).
 - 헤드리스 셀프테스트 `Tests.tscn` **전체 PASS 게이트**(260709 기준 87/87, GridUtil + LaneConfig(강 우회 ground_step +
   **파괴 다리** 5종) + Log/강 + 물 익사→직전 땅 넉백 + **hop 체이닝/swimming 잠금** + 적·기사 스프라이트 +
-  **goblin-glb-builds** + 물/**포탈** 셰이더 로드 + MoveGuide 빌드 + 로스터 데이터 + 보드해시 결정성 + HUD 카드
+  **goblin-glb-builds** + **slime-glb-loads/slime-glb-textured**(주먹밥 슬라임 glb 로드·색 아틀라스 계약, 260711) + 물/**포탈** 셰이더 로드 + MoveGuide 빌드 + 로스터 데이터 + 보드해시 결정성 + HUD 카드
   (+일시정지 탭 게이트) + escort 전투 + **넉백 물 가드/강한 적 폴백 비행 금지/프리즈 정리/치명타 콜백 순서** +
   gesture/spawn-fallback 등, `godot --headless --path Game res://Tests.tscn`).
   260710 물/전투 가드 재설계로 추가·조정: 공중 hop은 잠금만·드레인은 착지부터(`water-hop-chain-drowns` 재정의 +

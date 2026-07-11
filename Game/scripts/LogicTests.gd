@@ -99,6 +99,22 @@ func _ready() -> void:
 			knight_ok = false
 	_check("knight-sprites-load", knight_ok)
 
+	# 주먹밥 슬라임 절차 복셀 glb(tools/build_slime_glb.gd → glbs/slime.glb): SPECIES의 slime
+	# 슬롯이 3D로 뜨는 경로를 검증한다 — CharacterMesh.build 정규화 + 색 아틀라스 텍스처 재질
+	# (임포트 산출물. 정점색은 임포터가 albedo 플래그를 안 켜서 흰색으로 나온다 → 텍스처 베이크가 계약).
+	# glb가 빠져도 게임은 슬라임 시트로 폴백해 안 죽지만, 테스트는 자산을 게이트한다.
+	var sl := CharacterMesh.build("res://scripts/glbs/slime.glb", 0.9)
+	var sl_ok := not sl.is_empty()
+	var sl_tex_ok := false
+	if sl_ok:
+		var sl_mesh := _first_mesh_instance(sl["model"])
+		if sl_mesh != null and sl_mesh.mesh != null and sl_mesh.mesh.get_surface_count() > 0:
+			var sl_mat := sl_mesh.mesh.surface_get_material(0) as BaseMaterial3D
+			sl_tex_ok = sl_mat != null and sl_mat.albedo_texture != null
+		(sl["pivot"] as Node).free()
+	_check("slime-glb-loads", sl_ok)
+	_check("slime-glb-textured", sl_tex_ok)
+
 	# 파괴된 다리(스테이지별 broken_bridges): 그 강 행은 중앙 칸도 익사 칸이 되고,
 	# 지상 적은 그 강을 건너지 못해 물가에서 수평 배회/대기한다. 기본값 []은 기존 동작 불변.
 	var bcol := LaneConfig.bridge_center()
@@ -665,6 +681,15 @@ func _ready() -> void:
 
 	print("[selftest] ALL PASS" if _fail == 0 else "[selftest] %d FAIL" % _fail)
 	get_tree().quit(0 if _fail == 0 else 1)
+
+func _first_mesh_instance(node: Node) -> MeshInstance3D:
+	if node is MeshInstance3D:
+		return node
+	for c in node.get_children():
+		var r := _first_mesh_instance(c)
+		if r != null:
+			return r
+	return null
 
 func _check(test_name: String, ok: bool) -> void:
 	print("[selftest] %s: %s" % [test_name, "PASS" if ok else "FAIL"])
