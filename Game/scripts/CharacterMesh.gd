@@ -28,8 +28,8 @@ const NATIVE_HEIGHT := {
 	"res://scripts/glbs/Boogeyman 01.glb": 113.1,
 	"res://scripts/Test Ch.glb": 41.3,
 	"res://scripts/glbs/goblin.glb": 0.96,  # 절차 복셀(build_goblin_glb.gd), export 시 AABB 실측.
-	"res://scripts/glbs/slime.glb": 0.75,   # 절차 복셀 주먹밥 슬라임(build_slime_glb.gd), export 시 AABB 실측.
-	"res://scripts/glbs/slime_salmon.glb": 1.0,  # 연어 토핑 변형(같은 빌더; slime.glb 자리에 스왑 가능).
+	"res://scripts/glbs/slime.glb": 0.72,   # 절차 복셀 주먹밥 슬라임(build_slime_glb.gd), export 시 AABB 실측.
+	"res://scripts/glbs/slime_salmon.glb": 1.04,  # 연어 토핑 변형(같은 빌더; slime.glb 자리에 스왑 가능).
 	"res://scripts/glbs/cart.glb": 1.59,    # procedural grail wagon (build_cart_glb.gd); AABB measured at export.
 	"res://scripts/glbs/Healer 01.glb": 48.43,  # hero healer (measured at settled Idle pose; same rig scale as Warrior/Wizard).
 }

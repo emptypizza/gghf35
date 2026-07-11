@@ -36,10 +36,10 @@ const OUT_PLAIN := "res://scripts/glbs/slime.glb"
 const OUT_SALMON := "res://scripts/glbs/slime_salmon.glb"
 
 # --- Voxel grid (cell centers; y starts at ground) ---
-const VOX := 0.05
-const NX := 22
-const NY := 21
-const NZ := 20
+const VOX := 0.04
+const NX := 28
+const NY := 27
+const NZ := 25
 
 # --- Rice-ball body: superellipsoid, softly squared (P), flat-cut at y=0 ---
 const P := 2.4
@@ -60,24 +60,46 @@ const CHEEK_Y := CY - 0.085
 const CHEEK_R := 0.07
 const CHEEK_FRONT_Z := -0.02 # cheeks may wrap the curve a little
 const MOUTH_Y := CY - 0.11
-const MOUTH_RX := 0.15
+const MOUTH_RX := 0.16
 const MOUTH_RY := 0.105
+const MOUTH_LIP := 0.045  # flat upper-lip cut above MOUTH_Y: open smile "D", not an O
+const MOUTH_RING_Z := -0.10
+const MOUTH_CARVE := 3    # cavity depth in voxels (~0.12 world at VOX=0.04, same read as before)
 
 # --- Palette (per-voxel hash tint keeps the patchwork look alive) ---
-const RICE := Color(0.936, 0.892, 0.802)
+const RICE := Color(0.95, 0.90, 0.78)        # warm blue-cut vs the cool in-game ambient
+const RICE_FLECK := Color(0.86, 0.80, 0.66)  # sparse darker grains (rice texture)
 const EYE_NAVY := Color(0.115, 0.145, 0.34)
-const EYE_IRIS := Color(0.23, 0.33, 0.62)    # lower-crescent iris glow
-const EYE_GLINT := Color(0.97, 0.98, 1.0)    # big upper glint
-const EYE_GLINT2 := Color(0.78, 0.85, 0.97)  # small lower counter-glint
-const CHEEK := Color(0.925, 0.615, 0.50)
-const FRECKLE := Color(0.79, 0.43, 0.34)
+const EYE_IRIS := Color(0.19, 0.27, 0.50)    # lower-crescent iris glow
+const EYE_GLINT := Color(0.97, 0.98, 1.0)    # both glints (pale-blue counter read as noise)
+const EYE_RING := Color(0.80, 0.73, 0.60)    # warm ring outside the navy - clean outline
+const CHEEK := Color(0.96, 0.52, 0.47)
+const FRECKLE := Color(0.70, 0.34, 0.28)
 const MOUTH_DARK := Color(0.42, 0.13, 0.12)
-const TONGUE := Color(0.74, 0.32, 0.28)
-const FOOT := Color(0.94, 0.68, 0.74)
-const SALMON := Color(0.90, 0.45, 0.28)
-const SALMON_STRIPE := Color(0.98, 0.66, 0.47)
-const LEAF := Color(0.45, 0.66, 0.30)
-const LEAF_DARK := Color(0.35, 0.53, 0.24)
+const MOUTH_RING := Color(0.84, 0.78, 0.64)  # lip line around the carved cavity
+const TONGUE := Color(0.83, 0.36, 0.32)
+const FOOT := Color(0.97, 0.56, 0.63)
+const SALMON := Color(0.95, 0.44, 0.24)
+const SALMON_STRIPE := Color(0.99, 0.80, 0.62)  # cream fat lines
+const LEAF := Color(0.30, 0.58, 0.28)        # emerald darker than the grass tiles
+const LEAF_DARK := Color(0.20, 0.42, 0.22)
+
+# Emission (baked warm lift). Measured in-game: the sun is a backlight, so the
+# camera-facing verticals only get the cool fill/ambient and render blue-gray
+# at grass luminance - albedo alone cannot fix that (capped at 1.0). A per-face
+# emission atlas lifts the shadow side back to warm cream; eyes/mouth stay at 0
+# so their contrast actually increases. Texels are stored pre-divided by
+# EMIT_ENERGY (effective emissive = texel * EMIT_ENERGY; >1.25 blooms).
+const EMIT_ENERGY := 1.6
+const EMIT_RICE_SIDE := Color(0.18, 0.155, 0.115)  # effective warm cream lift
+const EMIT_RICE_TOP := Color(0.05, 0.045, 0.035)   # already sun-lit - minimal
+const EMIT_GLINT := Color(1.0, 1.0, 1.0)           # sparkles (and blooms) in any light
+const EMIT_GLINT2 := Color(0.5, 0.5, 0.5)
+const EMIT_TONGUE := Color(0.10, 0.045, 0.04)
+const EMIT_K_FACE := 0.15    # cheek/freckle/rings: albedo-relative warm keep
+const EMIT_K_FOOT := 0.18
+const EMIT_K_SALMON := 0.14
+const EMIT_K_LEAF := 0.10
 
 # Feet nubs: front pair + side pair (center, y=0.03, poking past the shell).
 const FEET := [
@@ -91,7 +113,7 @@ const FOOT_R := Vector3(0.075, 0.06, 0.08)
 const SALMON_GROW := Vector3(1.10, 1.22, 1.10)
 const SALMON_FRONT_Z := -0.15   # "front" band for the higher hem rule
 const SALMON_FRONT_MIN_Y := 0.60
-const SALMON_SIDE_MIN_Y := CY + 0.08
+const SALMON_SIDE_MIN_Y := CY + 0.13  # higher side hem: reads as a slab cap, not a pumpkin lid
 const LEAF_X := 0.13
 const LEAF_Z := -0.02
 
@@ -104,6 +126,7 @@ const DIRS := [
 var _occ := PackedByteArray()
 var _col := PackedColorArray()
 var _painted := PackedByteArray()  # face features the salmon pass must not recolor
+var _emis := PackedColorArray()    # per-voxel emission texel (a=0 -> rice default by face dir)
 
 
 func _init() -> void:
@@ -154,6 +177,8 @@ func _reset() -> void:
 	_col.resize(n)
 	_painted = PackedByteArray()
 	_painted.resize(n)
+	_emis = PackedColorArray()
+	_emis.resize(n)
 
 
 func _idx(i: int, j: int, k: int) -> int:
@@ -189,6 +214,22 @@ func _tint(c: Color, f: float) -> Color:
 	return Color(minf(c.r * f, 1.0), minf(c.g * f, 1.0), minf(c.b * f, 1.0), 1.0)
 
 
+func _mul_col(c: Color, f: Color, s: float) -> Color:
+	return Color(minf(c.r * f.r * s, 1.0), minf(c.g * f.g * s, 1.0), minf(c.b * f.b * s, 1.0), 1.0)
+
+
+# Emission texel from an EFFECTIVE emissive color (pre-divides by EMIT_ENERGY);
+# a=1 marks "explicit" so _emit_mesh won't apply the rice default to it.
+func _emis_abs(c: Color) -> Color:
+	var e := c / EMIT_ENERGY
+	e.a = 1.0
+	return e
+
+
+func _emis_rel(albedo: Color, k: float) -> Color:
+	return _emis_abs(albedo * k)
+
+
 # Superellipsoid field: <=1 is inside.
 func _se(x: float, dy: float, z: float, rx: float, ry: float, rz: float) -> float:
 	return pow(absf(x) / rx, P) + pow(absf(dy) / ry, P) + pow(absf(z) / rz, P)
@@ -213,13 +254,15 @@ func _fill_body() -> void:
 					continue
 				var id := _idx(i, j, k)
 				_occ[id] = 1
-				# Mosaic patchwork: coarse 2x2-block tint + fine per-voxel jitter.
-				# Kept stronger than the vertical gradient so the dome reads as
-				# patchy rice, not horizontal rings.
-				var tb := 0.94 + _hash3(i >> 1, j >> 1, k >> 1) * 0.07
-				var tf := 0.98 + _hash3(i, j, k) * 0.04
-				var g := 0.95 + 0.05 * clampf(y / 0.70, 0.0, 1.0)
-				_col[id] = _tint(RICE, tb * tf * g)
+				# Clean rice: near-uniform warm white + sparse darker grain
+				# flecks. (Full-strength patchwork noise read as dirt at
+				# gameplay scale; the form pop is baked per-face in _emit_mesh.)
+				var g := 0.88 + 0.12 * clampf(y / 0.65, 0.0, 1.0)
+				if y < 0.09:
+					g *= 0.90  # ground-contact shade under the belly rim
+				var c := RICE_FLECK if _hash3(i, j, k) < 0.07 \
+						else _tint(RICE, 0.985 + 0.025 * _hash3(i + 41, j + 13, k + 29))
+				_col[id] = _tint(c, g)
 
 
 func _add_feet() -> void:
@@ -236,16 +279,19 @@ func _add_feet() -> void:
 					var id := _idx(i, j, k)
 					_occ[id] = 1
 					_col[id] = _tint(FOOT, 0.94 + _hash3(i, j, k) * 0.10)
+					_emis[id] = _emis_rel(FOOT, EMIT_K_FOOT)
 
 
 func _in_mouth(x: float, y: float) -> bool:
+	if y > MOUTH_Y + MOUTH_LIP:  # flat upper lip: open smile "D", not an O
+		return false
 	var dx := x / MOUTH_RX
 	var dy := (y - MOUTH_Y) / MOUTH_RY
 	return dx * dx + dy * dy <= 1.0
 
 
-# Carve the open mouth 2 voxels deep; paint the exposed cavity (dark interior,
-# lighter tongue on the lower half). Front of the model is low k (-Z).
+# Carve the open mouth MOUTH_CARVE voxels deep; paint the exposed cavity (dark
+# interior, lighter tongue on the lower half). Front of the model is low k (-Z).
 func _carve_mouth() -> void:
 	for i in NX:
 		for j in NY:
@@ -258,14 +304,17 @@ func _carve_mouth() -> void:
 					break
 			if k0 < 0:
 				continue
-			for k in range(k0, mini(k0 + 2, NZ)):
+			for k in range(k0, mini(k0 + MOUTH_CARVE, NZ)):
 				_occ[_idx(i, j, k)] = 0
-			for k in range(k0 + 2, mini(k0 + 4, NZ)):
+			for k in range(k0 + MOUTH_CARVE, mini(k0 + MOUTH_CARVE + 2, NZ)):
 				var id := _idx(i, j, k)
 				if _occ[id] == 1:
-					var deep := TONGUE if _y(j) < MOUTH_Y - 0.02 else MOUTH_DARK
+					# Whole lower half is tongue - double the red so it reads.
+					var deep := TONGUE if _y(j) < MOUTH_Y else MOUTH_DARK
 					_col[id] = _tint(deep, 0.95 + _hash3(i, j, k) * 0.10)
 					_painted[id] = 1
+					_emis[id] = _emis_abs(EMIT_TONGUE) if deep == TONGUE \
+							else Color(0, 0, 0, 1)
 
 
 # Big glossy eyes (glint pair + lower iris crescent) and freckled cheeks,
@@ -277,25 +326,50 @@ func _face_color(x: float, y: float) -> Variant:
 		var ex := EYE_X * sx
 		var dx := (x - ex) / EYE_RX
 		var dy := (y - EYE_Y) / EYE_RY
-		if dx * dx + dy * dy <= 1.0:
-			var gx := (x - (ex + 0.045)) / 0.050
-			var gy := (y - (EYE_Y + 0.058)) / 0.050
+		var e := dx * dx + dy * dy
+		if e <= 1.0:
+			var gx := (x - (ex + 0.045)) / 0.056
+			var gy := (y - (EYE_Y + 0.058)) / 0.056
 			if gx * gx + gy * gy <= 1.0:
-				return {"col": EYE_GLINT, "z_max": EYE_FRONT_Z}
-			var hx := (x - (ex - 0.050)) / 0.028
-			var hy := (y - (EYE_Y - 0.055)) / 0.028
+				# Emissive glint: the front face is the shaded side in-game
+				# (sun is a backlight) - keeps the eyes sparkling in any light.
+				return {"col": EYE_GLINT, "z_max": EYE_FRONT_Z,
+						"emit": _emis_abs(EMIT_GLINT)}
+			var hx := (x - (ex - 0.052)) / 0.030
+			var hy := (y - (EYE_Y - 0.050)) / 0.030
 			if hx * hx + hy * hy <= 1.0:
-				return {"col": EYE_GLINT2, "z_max": EYE_FRONT_Z}
-			if dy < -0.45:
+				return {"col": EYE_GLINT, "z_max": EYE_FRONT_Z,
+						"emit": _emis_abs(EMIT_GLINT2)}
+			if dy < -0.55:
 				return {"col": EYE_IRIS, "z_max": EYE_FRONT_Z}
 			return {"col": EYE_NAVY, "z_max": EYE_FRONT_Z}
+		if e <= 1.42:
+			# Warm ring just outside the navy: turns the ragged voxel stair
+			# boundary into a clean outline (keeps the full eye size).
+			return {"col": EYE_RING, "z_max": EYE_FRONT_Z,
+					"emit": _emis_rel(EYE_RING, EMIT_K_FACE)}
 		var cx := (x - CHEEK_X * sx) / CHEEK_R
 		var cy := (y - CHEEK_Y) / CHEEK_R
-		if cx * cx + cy * cy <= 1.0:
+		var cq := cx * cx + cy * cy
+		if cq <= 1.0:
 			for off: Vector2 in [Vector2(0.020, 0.012), Vector2(-0.022, -0.014)]:
-				if Vector2(x - (CHEEK_X * sx + off.x), y - (CHEEK_Y + off.y)).length() <= 0.015:
-					return {"col": FRECKLE, "z_max": CHEEK_FRONT_Z}
-			return {"col": CHEEK, "z_max": CHEEK_FRONT_Z}
+				if Vector2(x - (CHEEK_X * sx + off.x), y - (CHEEK_Y + off.y)).length() <= 0.022:
+					return {"col": FRECKLE, "z_max": CHEEK_FRONT_Z,
+							"emit": _emis_rel(FRECKLE, EMIT_K_FACE)}
+			# Radial falloff: solid blush core fading into the rice - a soft
+			# airbrushed cheek instead of a hard-edged disc.
+			var blush := CHEEK.lerp(RICE, smoothstep(0.30, 1.0, cq) * 0.6)
+			return {"col": blush, "z_max": CHEEK_FRONT_Z,
+					"emit": _emis_rel(blush, EMIT_K_FACE)}
+	# Lip line: warm ring just outside the carved cavity (skipped above the
+	# flat upper lip, and clipped near the feet so it never repaints a foot).
+	if y <= MOUTH_Y + MOUTH_LIP and y >= 0.10:
+		var mdx := x / MOUTH_RX
+		var mdy := (y - MOUTH_Y) / MOUTH_RY
+		var me := mdx * mdx + mdy * mdy
+		if me > 1.0 and me <= 1.35:
+			return {"col": MOUTH_RING, "z_max": MOUTH_RING_Z,
+					"emit": _emis_rel(MOUTH_RING, EMIT_K_FACE)}
 	return null
 
 
@@ -311,6 +385,9 @@ func _paint_face() -> void:
 					if _painted[id] == 0 and _z(k) <= float(fc["z_max"]):
 						_col[id] = fc["col"]
 						_painted[id] = 1
+						# Features default to explicit zero emission (a=1) so
+						# eyes/mouth keep their contrast against the rice lift.
+						_emis[id] = fc.get("emit", Color(0, 0, 0, 1))
 					break
 
 
@@ -321,10 +398,13 @@ func _salmon_hem_ok(y: float, z: float) -> bool:
 
 
 func _salmon_color(i: int, j: int, k: int, x: float) -> Color:
-	# Flesh stripes run as bands across x (curving over the dome at voxel res).
-	var band := int(floor((x + 2.0) / 0.085))
+	# Flesh stripes run as bands across x (curving over the dome at voxel res);
+	# sparse pale flecks fake the fat marbling.
+	var band := int(floor((x + 2.0) / 0.075))
 	var base := SALMON_STRIPE if band % 3 == 0 else SALMON
-	return _tint(base, 0.94 + _hash3(i, j, k) * 0.10)
+	if _hash3(i + 57, j + 23, k + 11) < 0.06:
+		base = _tint(SALMON_STRIPE, 1.06)
+	return _tint(base, 0.96 + _hash3(i, j, k) * 0.07)
 
 
 func _add_salmon() -> void:
@@ -372,12 +452,14 @@ func _add_leaf() -> void:
 			break
 	if jt < 0:
 		return
-	# Stem + two small blades (V sprout), clamped to the grid.
+	# Stem + two blades (V sprout), clamped to the grid. Sized in voxels, so the
+	# finer VOX grid needs the taller layout to stay readable at gameplay scale.
 	var cells := [
-		[i0, jt + 1, k0, LEAF_DARK], [i0, jt + 2, k0, LEAF],
-		[i0 + 1, jt + 2, k0, LEAF], [i0 + 2, jt + 3, k0, LEAF],
-		[i0 + 2, jt + 2, k0, LEAF_DARK],
-		[i0 - 1, jt + 2, k0, LEAF], [i0 - 2, jt + 3, k0, LEAF_DARK],
+		[i0, jt + 1, k0, LEAF_DARK], [i0, jt + 2, k0, LEAF_DARK], [i0, jt + 3, k0, LEAF],
+		[i0 + 1, jt + 3, k0, LEAF], [i0 + 1, jt + 4, k0, LEAF],
+		[i0 + 2, jt + 4, k0, LEAF], [i0 + 2, jt + 5, k0, LEAF_DARK],
+		[i0 - 1, jt + 3, k0, LEAF], [i0 - 1, jt + 4, k0, LEAF_DARK],
+		[i0 - 2, jt + 5, k0, LEAF],
 	]
 	for c in cells:
 		var ci := int(c[0])
@@ -416,6 +498,49 @@ func _face_templates() -> Dictionary:
 	return faces
 
 
+# Baked voxel-art shading, multiplied into the face's atlas texel. Measured
+# in-game the sun is a backlight: +Y faces overexpose while verticals only get
+# the cool ambient - so the bake runs AGAINST the engine light (darken top,
+# warm-lift sides) to close that gap instead of doubling it. All 4 horizontal
+# factors are identical because Enemy yaw-rotates the model (a per-side
+# difference would visibly spin with it). Crease depth comes from the
+# 8-neighbour AO, which also darkens the stair-step top rings (ledges) and so
+# kills the zebra banding on the dome.
+const FACE_SHADE := {
+	Vector3i(0, 1, 0): Color(0.84, 0.84, 0.84),
+	Vector3i(0, -1, 0): Color(0.58, 0.58, 0.58),
+	Vector3i(1, 0, 0): Color(1.10, 1.06, 0.97),
+	Vector3i(-1, 0, 0): Color(1.10, 1.06, 0.97),
+	Vector3i(0, 0, 1): Color(1.10, 1.06, 0.97),
+	Vector3i(0, 0, -1): Color(1.10, 1.06, 0.97),
+}
+
+
+func _occ_at(v: Vector3i) -> bool:
+	if v.x < 0 or v.x >= NX or v.y < 0 or v.y >= NY or v.z < 0 or v.z >= NZ:
+		return false
+	return _occ[_idx(v.x, v.y, v.z)] == 1
+
+
+func _face_ao(i: int, j: int, k: int, d: Vector3i) -> float:
+	# Sample the 8 in-plane neighbors of the empty cell this face looks into;
+	# each occupied one pinches the face into a crease.
+	var o := Vector3i(i, j, k) + d
+	var t1 := Vector3i(d.y, d.z, d.x)
+	var t2 := Vector3i(d.z, d.x, d.y)
+	var dark := 0.0
+	for s: int in [-1, 1]:
+		if _occ_at(o + t1 * s):
+			dark += 0.055
+		if _occ_at(o + t2 * s):
+			dark += 0.055
+	for s1: int in [-1, 1]:
+		for s2: int in [-1, 1]:
+			if _occ_at(o + t1 * s1 + t2 * s2):
+				dark += 0.028
+	return maxf(1.0 - dark, 0.68)
+
+
 const ATLAS_W := 64  # power of two so fi>>6 / fi&63 map face index -> texel
 
 func _emit_mesh() -> ArrayMesh:
@@ -424,13 +549,15 @@ func _emit_mesh() -> ArrayMesh:
 	var nout := PackedVector3Array()
 	var iout := PackedInt32Array()
 	var face_cols := PackedColorArray()  # one entry per emitted quad (4 verts)
+	var face_emis := PackedColorArray()  # parallel: emission texel per quad
 	for i in NX:
 		for j in NY:
 			for k in NZ:
 				if _occ[_idx(i, j, k)] == 0:
 					continue
 				var center := Vector3(_x(i), _y(j), _z(k))
-				var col := _col[_idx(i, j, k)]
+				var vid := _idx(i, j, k)
+				var col := _col[vid]
 				for d in DIRS:
 					var dv: Vector3i = d
 					var ni := i + dv.x
@@ -440,7 +567,13 @@ func _emit_mesh() -> ArrayMesh:
 							and nk >= 0 and nk < NZ and _occ[_idx(ni, nj, nk)] == 1
 					if covered:
 						continue
-					face_cols.append(col)
+					face_cols.append(_mul_col(col, FACE_SHADE[dv] as Color,
+							_face_ao(i, j, k, dv)))
+					var em: Color = _emis[vid]
+					if em.a < 0.5:  # unpainted rice: default lift by direction
+						em = Color(0, 0, 0, 1) if dv.y < 0 \
+								else _emis_abs(EMIT_RICE_TOP if dv.y > 0 else EMIT_RICE_SIDE)
+					face_emis.append(em)
 					var f: Dictionary = tmpl[dv]
 					var base := vout.size()
 					for tv in f["verts"]:
@@ -454,6 +587,16 @@ func _emit_mesh() -> ArrayMesh:
 	var img := Image.create(ATLAS_W, rows, false, Image.FORMAT_RGBA8)
 	for fi in n_faces:
 		img.set_pixel(fi & 63, fi >> 6, face_cols[fi])
+	# Emission atlas (same texel-per-face layout). The FACTOR must stay white -
+	# a colored emission factor gets double-gamma-lifted by the exporter+
+	# importer pair - but texture texels round-trip losslessly, so the warm
+	# lift lives in the texels.
+	var eimg := Image.create(ATLAS_W, rows, false, Image.FORMAT_RGBA8)
+	eimg.fill(Color.BLACK)
+	for fi in n_faces:
+		var ec := face_emis[fi]
+		ec.a = 1.0
+		eimg.set_pixel(fi & 63, fi >> 6, ec)
 	var uvout := PackedVector2Array()
 	uvout.resize(vout.size())
 	for vi in vout.size():
@@ -473,5 +616,12 @@ func _emit_mesh() -> ArrayMesh:
 	mat.albedo_texture = ImageTexture.create_from_image(img)
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	mat.roughness = 0.85
+	# Texels are pre-divided by EMIT_ENERGY; at 1.6 the full-white glint texel
+	# clears the game's glow_hdr_threshold (1.25) for a soft sparkle on
+	# desktop, while on gl_compatibility it still renders full-bright.
+	mat.emission_enabled = true
+	mat.emission = Color.WHITE
+	mat.emission_energy_multiplier = EMIT_ENERGY
+	mat.emission_texture = ImageTexture.create_from_image(eimg)
 	mesh.surface_set_material(0, mat)
 	return mesh

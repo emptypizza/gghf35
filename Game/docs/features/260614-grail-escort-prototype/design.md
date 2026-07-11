@@ -290,13 +290,18 @@ Game/
     `Boogeyman 01.glb`**(크고 느림, 3D 메시, 이동 방향 회전 + 기절 흔들림). 종 에셋이 전무하면 Boogeyman
     재활용/프리미티브 박스 폴백.
   - **2026-07-11 주먹밥 슬라임 glb화(SPECIES slime 슬롯)**: 컨셉아트(복셀 주먹밥 슬라임 — 왕눈이+글린트,
-    볼터치, 벌린 입, 분홍 발)를 `tools/build_slime_glb.gd`가 절차 복셀 **단일 ArrayMesh**(외부 면만, ~3k tri,
+    볼터치, 벌린 입, 분홍 발)를 `tools/build_slime_glb.gd`가 절차 복셀 **단일 ArrayMesh**(외부 면만, ~4.6k tri,
     적 1마리=드로콜 1)로 조립해 `glbs/slime.glb`(+연어 토핑 변형 `slime_salmon.glb`, 미배선 스왑용)로
     익스포트 — SPECIES 배선이 자동으로 집어 코드 무수정(goblin 선례). **색은 페이스당 1텍셀 아틀라스
     텍스처로 베이크**: Godot glTF 임포터는 COLOR_0이 있어도 `vertex_color_use_as_albedo`를 켜지 않아
     정점색만 실으면 인게임에서 흰 슬라임이 나온다(실측 함정 — 셀프테스트 `slime-glb-textured`가 계약 게이트).
-    native 높이 slime 0.75/salmon 1.0을 `CharacterMesh.NATIVE_HEIGHT`에 등록(target 0.9). 정적 메시라
-    Enemy 절차 bob이 생동감 담당. 검증: 셀프테스트 + `tools/screenshot_slime.gd`(라이브 게임에 종 리롤
+    native 높이 slime 0.72/salmon 1.04를 `CharacterMesh.NATIVE_HEIGHT`에 등록(target 0.9). 정적 메시라
+    Enemy 절차 bob이 생동감 담당. **같은 날 룩 v2 베이크 패스**: 인게임 라이팅 실측(태양이 역광 —
+    수직면은 차가운 fill/앰비언트만 받음) 기반으로 역광 보정 페이스 셰이딩(윗면 ×0.84, 수평 4방향
+    동일 웜 리프트 — Enemy yaw 회전 때문에 방향별 차등 금지)+8-이웃 크리스 AO+부위별 emission 웜
+    리프트 아틀라스(눈·입은 0으로 콘트라스트 보존, 글린트는 glow 임계 초과 스파클)를 아틀라스에
+    베이크, 쌀 노이즈 정리+팔레트 웜 시프트, 입 스마일化+입술선, 눈 밖 웜 링, VOX 0.05→0.04.
+    검증: 셀프테스트 + `tools/screenshot_slime.gd`(라이브 게임에 종 리롤
     주입 → 플레이 상태 캡처, xvfb/gl_compatibility 호환). 상세: `260711-onigiri-slime-glb/design.md`.
 
 ## 7. 실시간 루프

@@ -15,11 +15,11 @@ Enemy의 SPECIES 배선이 `glbs/slime.glb` 존재만으로 자동 승격하는 
 
 | 파일 | 내용 |
 |---|---|
-| `scripts/glbs/slime.glb` | 본체(SPECIES slime 슬롯, 자동 배선). native 높이 0.75, ~3.0k tri, 346KB |
-| `scripts/glbs/slime_salmon.glb` | 연어 토핑 변형(미배선 — 스왑/이벤트용). native 1.0, ~3.6k tri |
+| `scripts/glbs/slime.glb` | 본체(SPECIES slime 슬롯, 자동 배선). native 높이 0.72, ~4.6k tri, 470KB |
+| `scripts/glbs/slime_salmon.glb` | 연어 토핑 변형(미배선 — 스왑/이벤트용). native 1.04, ~5.5k tri |
 | `scripts/tools/build_slime_glb.gd` | 빌더(SceneTree). 두 glb를 결정론 재생성 |
 | `scripts/tools/screenshot_slime.gd` | 라이브 게임 주입 캡처 툴(아래 검증) |
-| `CharacterMesh.NATIVE_HEIGHT` | slime 0.75 / slime_salmon 1.0 등록(SPECIES target 0.9) |
+| `CharacterMesh.NATIVE_HEIGHT` | slime 0.72 / slime_salmon 1.04 등록(SPECIES target 0.9) |
 | `LogicTests` | `slime-glb-loads`(로드+build 정규화) / `slime-glb-textured`(색 계약) 추가 |
 
 ## 재생성 / 스왑
@@ -47,6 +47,45 @@ godot --headless --path Game --import
 > 이 계약을 게이트한다.
 
 정적 메시(애니 클립 없음)라 생동감은 Enemy의 기존 절차 bob/breathing(`_bob`)이 담당한다.
+
+## 룩 v2 — 베이크 셰이딩·emission 패스 (2026-07-11)
+
+인게임 검증에서 v1이 "노이즈 낀 흰 공"으로 읽혔다(패치워크 틴트가 게임 스케일에선 먼지처럼
+보임 + 면 방향 셰이딩 부재로 입체감 없음). 인게임 라이팅 실측(태양 energy 0.95가 **역광** —
+카메라를 향한 수직면은 차가운 fill 0.30+하늘 앰비언트만 받아 잔디 휘도의 청회색으로 렌더)을
+근거로 같은 날 룩 패스를 적용:
+
+- **역광 보정 페이스 셰이딩**(`FACE_SHADE`): 엔진 빛과 **반대 방향**으로 굽는다 — 윗면
+  ×0.84(과노출 완화), 수평 4방향 전부 동일한 웜 리프트 (1.10, 1.06, 0.97)(채널별,
+  blue-cut), 아랫면 ×0.58. 수평 4방향을 동일하게 두는 이유: Enemy가 pivot을 yaw 회전시키므로
+  방향별 차등은 적마다 빛 방향이 도는 것처럼 보인다. 윗면/수직면 렌더 격차(실측 45%)를 좁혀
+  돔의 복셀 계단 지브라 밴딩을 제거.
+- **8-이웃 크리스 AO**(`_face_ao`): 면이 바라보는 빈 셀의 면내 이웃 8칸을 샘플, 접힘부
+  (발-몸 접점·입 안·연어 헴 밑·계단턱 링)를 최대 -32% 어둡게.
+- **emission 웜 리프트 아틀라스**: albedo는 1.0 캡이라 그늘면을 못 밝힌다 → face-texel
+  emission 아틀라스(`emission_texture`, factor는 순백 유지 + energy 1.6, 텍셀은
+  1/1.6로 프리스케일)를 부위별로 굽는다. 쌀 수직면 (0.18,0.155,0.115) 웜 크림 리프트 /
+  윗면 최소 / **눈·입 내부·아랫면 0**(콘트라스트 보존) / 글린트 유효 1.0(글로우 임계 1.25
+  초과 스파클) / 볼·링·발·연어·잎 albedo×k. 유색 emission **factor**는 이중 감마 리프트로
+  파스텔화되지만 **텍셀**은 무손실 왕복(실증). 임포터가 `slime__emission.png`(+.import)
+  사이드카를 추출한다(연어 변형 동일) — 커밋 대상.
+- **팔레트 웜 시프트**: RICE (0.95,0.90,0.78) blue-cut + 희소(7%) 낟알 플렉, CHEEK 장미
+  (0.96,0.52,0.47), FOOT (0.97,0.56,0.63), TONGUE 상향, 연파랑 카운터글린트 폐기(순백 2개).
+- **얼굴 참**: 눈 밖 웜 링(EYE_RING, 1.0<e≤1.42 밴드 — 계단 경계를 윤곽선으로), 아이리스
+  크레센트 하단 1/4로 축소+어둡게, **입 O→스마일**(윗입술 평평 컷 MOUTH_LIP)+입술선
+  (MOUTH_RING)+혀 면적 2배, 볼 랩 축소(CHEEK_FRONT_Z -0.06)+주근깨 히트 보장(r 0.022),
+  발 확대(FOOT_R 0.085/0.065/0.09).
+- **해상도 VOX 0.05→0.04**(그리드 28×27×25): 실루엣·눈·글린트가 더 둥글게.
+  tri ~3.0k→~4.6k(연어 ~5.5k) — 적 1마리=드로콜 1 불변.
+- **연어 변형**: 옆 헴 상향(CY+0.13 — 호박 뚜껑 인상 제거), 크림 지방선(밴드 0.13,
+  SALMON_STRIPE (0.99,0.80,0.62))으로 니기리 가독, 새싹은 잔디보다 어두운 에메랄드
+  (LEAF (0.30,0.58,0.28))로 재설계 + z 2겹(측면 가독).
+- 세로 그라디언트 5%→12% + 접지(y<0.09) ×0.90. native 높이 0.75/1.0 → **0.72/1.04**
+  (`NATIVE_HEIGHT` 동기).
+
+검증은 v1과 동일 절차: 셀프테스트 96 PASS(ALL PASS) + emission 왕복 헤드리스 프로브 +
+`screenshot_slime.gd` 재캡처 전후 비교(macOS, 비헤드리스 실프레임버퍼) — 정면·측면·후면·연어
+전 각도에서 밴딩 제거·웜 톤·스마일 가독 확인.
 
 ## 검증 (2026-07-11, 샌드박스 Linux arm64 + Godot 4.7-stable)
 
