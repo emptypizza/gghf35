@@ -31,7 +31,8 @@ godot --headless --path Game --import
 
 - 파라미터(형태·팔레트·얼굴 배치·연어 헴라인)는 빌더 상수. 해시 기반 결정론이라 같은 입력=같은 glb.
 - 연어 변형을 쓰려면 `slime_salmon.glb`를 `slime.glb` 자리에 복사(높이 다르니
-  `NATIVE_HEIGHT` 값 1.0을 slime.glb 키에 반영) 하거나 SPECIES에 종을 추가한다.
+  `NATIVE_HEIGHT` 값 1.04를 slime.glb 키에 반영 — 빌더 print의 실측값 사용) 하거나
+  SPECIES에 종을 추가한다.
 - AI 생성/정식 아트로 교체 시에도 파일만 갈아끼우면 된다(높이 실측 → NATIVE_HEIGHT 갱신,
   `tools/measure_glb.gd`).
 

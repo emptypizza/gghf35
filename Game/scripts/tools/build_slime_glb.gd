@@ -93,7 +93,7 @@ const LEAF_DARK := Color(0.20, 0.42, 0.22)
 const EMIT_ENERGY := 1.6
 const EMIT_RICE_SIDE := Color(0.18, 0.155, 0.115)  # effective warm cream lift
 const EMIT_RICE_TOP := Color(0.05, 0.045, 0.035)   # already sun-lit - minimal
-const EMIT_GLINT := Color(1.0, 1.0, 1.0)           # sparkles (and blooms) in any light
+const EMIT_GLINT := Color(1.6, 1.6, 1.6)           # effective 1.6 > glow 1.25: real bloom
 const EMIT_GLINT2 := Color(0.5, 0.5, 0.5)
 const EMIT_TONGUE := Color(0.10, 0.045, 0.04)
 const EMIT_K_FACE := 0.15    # cheek/freckle/rings: albedo-relative warm keep
@@ -179,6 +179,9 @@ func _reset() -> void:
 	_painted.resize(n)
 	_emis = PackedColorArray()
 	_emis.resize(n)
+	# resize() default-fills with (0,0,0,1) - alpha 1, which IS the "explicit"
+	# sentinel - so zero it out or the rice warm-lift default never applies.
+	_emis.fill(Color(0, 0, 0, 0))
 
 
 func _idx(i: int, j: int, k: int) -> int:
@@ -423,7 +426,9 @@ func _add_salmon() -> void:
 					continue
 				if _se(x, dy, z, RX * SALMON_GROW.x, RY_UP * SALMON_GROW.y, RZ * SALMON_GROW.z) <= 1.0:
 					_occ[id] = 1
-					_col[id] = _salmon_color(i, j, k, x)
+					var sc := _salmon_color(i, j, k, x)
+					_col[id] = sc
+					_emis[id] = _emis_rel(sc, EMIT_K_SALMON)
 	# 2) Recolor the body's outer shell under the slab so exposed side faces
 	#    read as salmon too (face features stay protected via _painted).
 	for i in NX:
@@ -439,7 +444,9 @@ func _add_salmon() -> void:
 				if dy < 0.0 or not _salmon_hem_ok(y, z):
 					continue
 				if _body_field(x, y, z) >= 0.55:
-					_col[id] = _salmon_color(i, j, k, x)
+					var sc := _salmon_color(i, j, k, x)
+					_col[id] = sc
+					_emis[id] = _emis_rel(sc, EMIT_K_SALMON)
 
 
 func _add_leaf() -> void:
@@ -468,7 +475,9 @@ func _add_leaf() -> void:
 			continue
 		var id := _idx(ci, cj, k0)
 		_occ[id] = 1
-		_col[id] = _tint(c[3], 0.95 + _hash3(ci, cj, k0) * 0.10)
+		var lc: Color = c[3]
+		_col[id] = _tint(lc, 0.95 + _hash3(ci, cj, k0) * 0.10)
+		_emis[id] = _emis_rel(lc, EMIT_K_LEAF)
 
 
 # --- Meshing ----------------------------------------------------------------

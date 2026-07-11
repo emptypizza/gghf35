@@ -110,7 +110,10 @@ func _ready() -> void:
 		var sl_mesh := _first_mesh_instance(sl["model"])
 		if sl_mesh != null and sl_mesh.mesh != null and sl_mesh.mesh.get_surface_count() > 0:
 			var sl_mat := sl_mesh.mesh.surface_get_material(0) as BaseMaterial3D
-			sl_tex_ok = sl_mat != null and sl_mat.albedo_texture != null
+			# emission도 게이트: 역광 웜리프트/글린트 스파클 계약(빌더 emission 아틀라스)이
+			# 임포트를 살아 나와야 한다 — albedo만 보면 emission 회귀를 놓친다.
+			sl_tex_ok = sl_mat != null and sl_mat.albedo_texture != null \
+					and sl_mat.emission_enabled and sl_mat.emission_texture != null
 		(sl["pivot"] as Node).free()
 	_check("slime-glb-loads", sl_ok)
 	_check("slime-glb-textured", sl_tex_ok)

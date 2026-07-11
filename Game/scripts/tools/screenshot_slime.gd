@@ -29,7 +29,6 @@ static func _shot_dir() -> String:
 
 var _frame := 0
 var _done := false
-var _injected := false
 
 func _initialize() -> void:
 	change_scene_to_file("res://Main.tscn")
