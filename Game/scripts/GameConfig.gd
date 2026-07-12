@@ -65,6 +65,12 @@ const HUD_DRAG_STEP := 110.0
 # from rest or brakes a running one. false restores the old one-hop-per-gesture scheme.
 const AUTO_MOVE_ENABLED := true
 
+# Move-trail damage-over-time (LoL Singed poison-trail style): an enemy standing on a
+# painted trail cell takes this much HP per second (fractional damage accumulates until a
+# whole point lands). 2.0 kills a weak enemy (HP 1) in ~0.5s — a single crossed cell — and
+# a strong enemy (HP 2-3) in ~1-1.5s of trail contact. 0 disables the DoT.
+const TRAIL_DOT_DPS := 2.0
+
 const TEXT_HQ := "도터 본부"
 const TEXT_BEST_PREFIX := "최고"
 const TEXT_DRAG_HINT := "드래그해서 이동"

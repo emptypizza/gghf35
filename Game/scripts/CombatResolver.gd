@@ -47,6 +47,35 @@ static func resolve(enemies: Array, player: Player, grail: Grail, enemy_killed: 
 			if grail.hp <= 0.0:
 				return  # lethal hit: the lose path ran synchronously inside take_damage().
 
+# 색칠된 궤적(MoveTrail) 위 몬스터 도트 데미지 — LoL 신지드 독장판식. 매 프레임, 궤적 셀 위에
+# 서 있는 적은 초당 dps만큼 trail_dot을 누적하고, 정수 HP 단위로 take_hit()이 적용된다. 궤적을
+# 벗어나면 누적을 리셋해 "칠해진 구역 위에 있을 때만" 피해를 준다. 죽으면 일반 처치와 동일 플로우
+# (queue_free + 목록 제거 + enemy_killed 콜백 = 코인·사망 FX). trail이 없거나 dps<=0이면 no-op.
+static func resolve_trail(enemies: Array, trail, dps: float, delta: float, enemy_killed: Callable) -> void:
+	if trail == null or dps <= 0.0 or delta <= 0.0:
+		return
+	for i in range(enemies.size() - 1, -1, -1):
+		var e: Enemy = enemies[i]
+		if not is_instance_valid(e):
+			enemies.remove_at(i)
+			continue
+		var cell := GridUtil.world_to_cell(e.position)  # 몸이 실제로 점유 중인 셀(슬라이드 중이라 _cell과 다를 수 있음)
+		if not trail.has_visited(cell.x, cell.y):
+			e.trail_dot = 0.0  # 궤적 밖 → 누적 리셋
+			continue
+		e.trail_dot += dps * delta
+		var killed := false
+		while e.trail_dot >= 1.0:
+			e.trail_dot -= 1.0
+			if e.take_hit():
+				killed = true
+				break
+		if killed:
+			var pos := e.global_position
+			e.queue_free()
+			enemies.remove_at(i)
+			enemy_killed.call(pos)
+
 # 호위(성배마차 수행원) NPC ↔ 적 충돌. 닿으면 서로 1씩 피해를 준다:
 #   적 = take_hit()(1뎀, 죽으면 enemy_killed로 코인/FX), 호위 = meta "hp" -1.
 # 호위 HP=0이면 escort_hit(index, 0)으로 GM에 전사 위임(연출·HUD·소환해제는 GM 처리).

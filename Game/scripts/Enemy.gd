@@ -5,6 +5,7 @@ var speed: float = 1.6
 var speed_mul: float = 1.0  # 스테이지 난이도 배수(GameManager가 스폰 시 설정)
 var hp: int = 0
 var stun: float = 0.0
+var trail_dot: float = 0.0  # 색칠된 궤적 위에서 누적되는 도트 피해(신지드 독장판식). 정수 넘으면 take_hit.
 
 var _grail: Grail
 var _visual: Node3D          # 흔들림/회전 대상 (glb pivot · 박스 · 스프라이트)

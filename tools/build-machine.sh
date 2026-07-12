@@ -31,7 +31,9 @@ export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="${GODOT_ANDROID_KEYSTORE_RELEASE
 say() { printf '\n=== [build-machine] %s ===\n' "$1"; }
 
 say "1/6 selftest gate"
-if ! "$GODOT" --headless --path Game res://Tests.tscn 2>&1 | tee /tmp/bm_selftest.log | tail -1 | grep -q "ALL PASS"; then
+# grep the whole stream (not `tail -1`): Godot can emit trailing shutdown/warning lines to
+# stderr after the pass banner, which would otherwise be the last line and false-fail the gate.
+if ! "$GODOT" --headless --path Game res://Tests.tscn 2>&1 | tee /tmp/bm_selftest.log | grep -q "\[selftest\] ALL PASS"; then
   echo "build-machine: selftest FAILED — aborting (see /tmp/bm_selftest.log)" >&2
   exit 1
 fi

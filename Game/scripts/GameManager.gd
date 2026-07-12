@@ -380,6 +380,8 @@ func _process(delta: float) -> void:
 	CombatResolver.resolve(_enemies, _player, _grail, _on_enemy_killed, _on_grail_damaged)
 	if _state != State.PLAYING:
 		return  # the grail may have died to a hit this frame; don't resolve escorts on a finished game
+	# 색칠된 궤적 위 몬스터 도트 데미지(신지드식). 처치 시 일반 처치 콜백 재사용(코인·FX).
+	CombatResolver.resolve_trail(_enemies, _move_trail, GameConfig.TRAIL_DOT_DPS, delta, _on_enemy_killed)
 	CombatResolver.resolve_escorts(_enemies, _escorts, _on_enemy_killed, _on_escort_hit)
 
 # FX 메시/머티리얼을 1회 만들어 캐시(전투 중 할당·셰이더 컴파일 스파이크 제거).

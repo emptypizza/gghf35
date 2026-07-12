@@ -184,6 +184,21 @@ func _ready() -> void:
 	# 물 정책: 열린 물칸(익사칸)은 궤적에서 스킵, 안전한 다리 칸은 칠한다.
 	_check("movetrail-drown-policy",
 		LaneConfig.is_drown_cell(0, 6) and not LaneConfig.is_drown_cell(LaneConfig.bridge_center(), 6))
+	# 한붓 소멸: 이동 중에는 획 전체를 유지하고, 정지 판정+hold 뒤 전체가 함께 페이드한다.
+	mt._process(MoveTrail.IDLE_SECONDS + MoveTrail.HOLD_SECONDS * 0.5)
+	_check("movetrail-idle-arming",
+		mt.visited_count() == 2 and is_equal_approx(mt.alpha_multiplier(), 1.0))
+	mt._process(MoveTrail.HOLD_SECONDS * 0.5 + MoveTrail.FADE_SECONDS * 0.5)
+	_check("movetrail-fade-mid",
+		mt.visited_count() == 2 and is_equal_approx(mt.alpha_multiplier(), 0.25))
+	# 페이드 중 같은 칸 재방문도 슬롯을 유지한 채 획 전체를 최대 알파로 복구한다.
+	_check("movetrail-fade-restamp",
+		not mt.stamp_cell(9, 1) and mt.visited_count() == 2
+		and is_equal_approx(mt.alpha_multiplier(), 1.0))
+	mt._process(MoveTrail.CLEAR_SECONDS + 0.1)
+	_check("movetrail-fade-clears", mt.visited_count() == 0 and mt.visible_count() == 0)
+	# 페이드 완료 후 새 스탬프는 빈 스트로크로 정상 시작(슬롯 재사용).
+	_check("movetrail-restamp-after-clear", mt.stamp_cell(9, 0) and mt.visited_count() == 1)
 	mt.free()
 
 	# Player.hopped 신호는 자발적 이동(try_hop)에서만 나온다 — 넉백/첨벙 구출은 제외("자발적만").
@@ -215,6 +230,44 @@ func _ready() -> void:
 	_check("hopped-fires-on-auto-move", mh_hops["n"] == 2 and mh_hops["last"] == Vector2i(9, 6))
 	mhp.free()
 	AudioManager._muted = mh_prev_mute
+
+	# 색칠된 궤적 위 몬스터 도트 데미지(신지드식): 궤적 셀 위 적은 dps만큼 누적 → 정수 HP 단위 처치.
+	# 적은 tree 밖에서 생성(_ready 미실행 → 비주얼/타깃 없음). resolve_trail은 position·hp만 본다.
+	var dot_trail := MoveTrail.new()
+	add_child(dot_trail)
+	dot_trail.stamp_cell(9, 5)  # (9,5)만 칠함
+	var dot_grail := Grail.new()  # Enemy.init 인자용(resolve_trail은 참조 안 함).
+	var dot_killed := {"n": 0}
+	var dot_on_kill := func(_pos: Vector3) -> void: dot_killed["n"] += 1
+	# (a) 칠해진 칸 위 HP1 적: dps 2.0 × 0.6s = 1.2 ≥ 1 → take_hit → 사망 + 콜백.
+	var de := Enemy.new()
+	de.init(dot_grail, Vector2i(9, 5), 1)
+	de.position = GridUtil.cell_to_world(9, 5, 0.0)
+	var de_list: Array = [de]
+	CombatResolver.resolve_trail(de_list, dot_trail, GameConfig.TRAIL_DOT_DPS, 0.6, dot_on_kill)
+	_check("trail-dot-kills-on-painted", de_list.size() == 0 and dot_killed["n"] == 1)
+	# (b) 칠 안 된 칸 위 적: 누적 0, 생존.
+	var de2 := Enemy.new()
+	de2.init(dot_grail, Vector2i(9, 7), 2)
+	de2.position = GridUtil.cell_to_world(9, 7, 0.0)  # (9,7)은 미칠
+	var de2_list: Array = [de2]
+	CombatResolver.resolve_trail(de2_list, dot_trail, GameConfig.TRAIL_DOT_DPS, 0.6, dot_on_kill)
+	_check("trail-dot-skips-unpainted",
+		de2_list.size() == 1 and de2.hp == 2 and is_equal_approx(de2.trail_dot, 0.0) and dot_killed["n"] == 1)
+	# (c) 누적 후 궤적 이탈 → 리셋(칠해진 구역 위에 있을 때만 피해).
+	var de3 := Enemy.new()
+	de3.init(dot_grail, Vector2i(9, 5), 3)
+	de3.position = GridUtil.cell_to_world(9, 5, 0.0)
+	var de3_list: Array = [de3]
+	CombatResolver.resolve_trail(de3_list, dot_trail, GameConfig.TRAIL_DOT_DPS, 0.3, dot_on_kill)  # 0.6 누적(<1)
+	_check("trail-dot-accumulates", is_equal_approx(de3.trail_dot, 0.6) and de3.hp == 3)
+	de3.position = GridUtil.cell_to_world(9, 7, 0.0)  # 궤적 밖으로 이동
+	CombatResolver.resolve_trail(de3_list, dot_trail, GameConfig.TRAIL_DOT_DPS, 0.1, dot_on_kill)
+	_check("trail-dot-resets-off-trail", is_equal_approx(de3.trail_dot, 0.0) and de3.hp == 3)
+	de2.free()
+	de3.free()
+	dot_grail.free()
+	dot_trail.free()
 
 	# 영웅 로스터 데이터: 3명, 포트레이트는 빈값이거나 실제 존재, 역할 아이콘은 정의된 셋 중 하나
 	var roster_ok := HeroRoster.all().size() == 3
