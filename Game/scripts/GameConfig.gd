@@ -60,6 +60,10 @@ const HUD_MARGIN_BOTTOM := 40.0
 const HUD_SAFE_EXTRA := 10.0
 const HUD_SWIPE_MIN := 70.0
 const HUD_DRAG_STEP := 110.0
+# Mobile semi-auto move (default ON): one gesture latches a direction and the hero keeps
+# hopping that way on its own. A swipe re-steers the cruise; a tap starts a forward cruise
+# from rest or brakes a running one. false restores the old one-hop-per-gesture scheme.
+const AUTO_MOVE_ENABLED := true
 
 const TEXT_HQ := "도터 본부"
 const TEXT_BEST_PREFIX := "최고"

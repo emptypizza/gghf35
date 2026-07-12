@@ -6,6 +6,7 @@ var _state := State.PLAYING
 var _grail: Grail
 var _player: Player
 var _move_guide: MoveGuide  # 발밑 이동 가이드 reticle(플레이어 자식 아님) — 재시작 시 직접 해제해야 누수 안 남.
+var _move_trail: MoveTrail  # 이동 궤적: 자발적으로 밟은 셀을 칠하는 시각 전용 노드 — 재시작 시 직접 해제.
 var _enemies: Array[Enemy] = []
 # 호위 NPC: 영웅 인덱스 → 마차에 붙은 동행 pivot. 시작 시 비어 있고, HUD 영웅 카드로 소환/해제한다.
 var _escorts: Dictionary = {}
@@ -53,15 +54,16 @@ func _ready() -> void:
 	_hud = Hud.new()
 	add_child(_hud)
 	_build_letterbox()
-	_hud.hop_requested.connect(func(dir: Vector2i) -> void:
+	_hud.hop_requested.connect(func(dir: Vector2i, tap: bool) -> void:
 		if _state != State.PLAYING:
 			return  # ignore taps once the game is over (keyboard hops stop via _freeze_actors)
-		_player.try_hop(dir.x, dir.y))
+		_player.apply_gesture(dir, tap))
 	_hud.retry_pressed.connect(_restart)
 	_hud.menu_pressed.connect(func() -> void:
 		get_tree().paused = false  # 일시정지 상태가 새 씬으로 새지 않도록(게임오버 창 일시정지 하드락 방지)
 		get_tree().change_scene_to_file("res://StageSelect.tscn"))
-	_hud.hero_summon_toggled.connect(_toggle_escort)
+	if Hud.MERCENARY_CARDS_ENABLED:
+		_hud.hero_summon_toggled.connect(_toggle_escort)
 
 	_spawn_actors()
 	_cam_dir.snap(_camera, _grail, _player)
@@ -104,7 +106,13 @@ func _spawn_actors() -> void:
 	add_child(_move_guide)
 	_move_guide.attach(_player)
 
-	# 시작할 때 마차 주변 호위는 아무도 없다. 플레이어가 HUD 영웅 카드를 눌러 직접 소환한다.
+	# 이동 궤적(시각 전용): 자발적으로 밟은 셀을 칠한다. MoveGuide처럼 GameManager 자식이라
+	# _restart에서 직접 해제한다(재시작 시 궤적 초기화). Player.hopped 신호에 연결된다.
+	_move_trail = MoveTrail.new()
+	add_child(_move_trail)
+	_move_trail.attach(_player)
+
+	# 시작할 때 마차 주변 호위는 아무도 없다. 현재 용병 카드는 비활성이라 플레이 중 소환되지 않는다.
 	_escorts.clear()
 	_hud.set_summoned({})
 
@@ -121,7 +129,7 @@ const ESCORT_HP := 3
 
 # 영웅 카드 탭 → 그 영웅의 호위 NPC 소환/해제 토글. 이미 있으면 거두고, 없으면 불러낸다.
 func _toggle_escort(index: int) -> void:
-	if _state != State.PLAYING or get_tree().paused:
+	if not Hud.MERCENARY_CARDS_ENABLED or _state != State.PLAYING or get_tree().paused:
 		return  # no summon/dismiss (or its SFX/FX) on a finished or paused game
 	if _escorts.has(index) and is_instance_valid(_escorts[index]):
 		_dismiss_escort(index)
@@ -633,6 +641,8 @@ func _restart() -> void:
 		_player.queue_free()
 	if is_instance_valid(_move_guide):
 		_move_guide.queue_free()  # 스테일 reticle 누수 방지 — _spawn_actors가 새 것으로 재생성한다.
+	if is_instance_valid(_move_trail):
+		_move_trail.queue_free()  # 궤적 전체(멀티메시 포함) 해제 → 새 런에서 빈 궤적으로 재생성.
 
 	_state = State.PLAYING
 	_enemy_spawner.reset()

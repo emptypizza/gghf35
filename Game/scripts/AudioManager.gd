@@ -1,7 +1,7 @@
 extends Node
 
 # 전역 사운드 허브 (autoload). BGM 1채널(루프) + SFX 폴리포니 풀.
-# 에셋: res://audio/*.wav (newexperment 오디오에서 편입). 헤드리스(Dummy 드라이버)에서도
+# 에셋: res://audio/ 아래의 Godot 호환 오디오. 헤드리스(Dummy 드라이버)에서도
 # play()는 안전한 no-op이라 셀프테스트/CLI 구동에 영향이 없다.
 #
 # 사용:
@@ -10,7 +10,7 @@ extends Node
 # 설정(볼륨/뮤트)은 SaveManager가 있으면 _ready에서 읽어 적용한다.
 
 const BGM := {
-	"lobby": "res://audio/bgm_lobby_loop.wav",
+	"lobby": "res://audio/bgm_doto_chronicle_menu.ogg",
 	"gameplay": "res://audio/bgm_lana_gameplay_loop.wav",
 }
 
@@ -49,7 +49,7 @@ func _ready() -> void:
 
 	_bgm_player = AudioStreamPlayer.new()
 	_bgm_player.bus = "Master"
-	# WAV 임포트 기본 loop=Disabled라 finished에서 직접 되감아 안정적으로 루프.
+	# 임포트 설정과 무관하게 finished에서 직접 되감아 안정적으로 루프.
 	_bgm_player.finished.connect(_on_bgm_finished)
 	add_child(_bgm_player)
 
@@ -75,10 +75,17 @@ func _refresh_volume() -> void:
 		_bgm_player.volume_db = -80.0 if _muted else _bgm_volume_db
 
 # ── BGM ────────────────────────────────────────────────────────
-# BGM은 비활성화됨(SFX만 사용). 호출부(Title/StageSelect/게임)는 그대로 두고
-# 여기서 no-op 처리해 어떤 화면에서도 배경음이 깔리지 않게 한다.
-func play_bgm(_name: String) -> void:
-	return
+func play_bgm(name: String) -> void:
+	if _current_bgm == name and _bgm_player.playing:
+		return
+	var stream := _load(BGM.get(name, ""))
+	if stream == null:
+		push_warning("BGM stream not found: %s" % name)
+		return
+	_current_bgm = name
+	_bgm_player.stream = stream
+	_bgm_player.volume_db = -80.0 if _muted else _bgm_volume_db
+	_bgm_player.play()
 
 func stop_bgm() -> void:
 	_current_bgm = ""

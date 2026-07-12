@@ -6,6 +6,9 @@
 # Personal Claude Code settings — never commit
 .claude/settings.local.json
 
+# Telegram delivery secrets (build machine) — never commit the bot token / chat id
+.telegram.env
+
 # Scratch / experiment area — 2D asset prototyping, not part of the 3D game.
 # Audio actually used by the game lives under Game/audio/ (tracked).
 /Game/scripts/newexperment/
@@ -17,3 +20,7 @@
 
 # Local Netlify folder
 .netlify
+
+# MS Office temp/lock files (never commit)
+~$*
+.~lock.*

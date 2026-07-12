@@ -55,8 +55,7 @@ func _ready() -> void:
 	_sound_btn.pressed.connect(_toggle_sound)
 
 func _sound_glyph() -> String:
-	# 토글은 실제로 SFX 뮤트만 제어한다(AudioManager.play_bgm은 no-op이라 BGM 채널이 없음).
-	# 존재하지 않는 "BGM"이 아니라 실제로 켜고 끄는 대상("SOUND")을 표기한다.
+	# BGM과 SFX를 함께 제어하므로 전체 사운드 상태로 표기한다.
 	return "SOUND OFF" if AudioManager.is_muted() else "SOUND ON"
 
 func _toggle_sound() -> void:

@@ -1,6 +1,11 @@
 class_name Player
 extends Node3D
 
+# Emitted only from try_hop (voluntary moves: keyboard, swipe, semi-auto cruise) after the
+# logical cell actually advances — knockback/splash_reset/ride don't route through try_hop, so
+# forced moves and log drift never fire this. MoveTrail listens to paint the visited cell.
+signal hopped(cx: int, cz: int)
+
 var cx: int = GridUtil.COLS / 2 + 1
 var cz: int = 0
 
@@ -10,6 +15,12 @@ var _swimming := false   # drowning (submerged) in progress — hop locked until
 # forced move (knockback / splash_reset). WaterResolver latches the swim hop-lock
 # only for voluntary hops into open water, so forced entries keep the rescue hop.
 var _hop_voluntary := false
+# Semi-auto cruise latch (mobile default scheme): while non-ZERO, _process chains a new
+# hop in this direction each time the previous one lands. Cleared when a hop can't
+# proceed (board edge / swim lock), on forced moves (knockback / splash_reset — the
+# player lost control, don't auto-walk back into the hazard), on keyboard input
+# (manual override), and by GameManager on a stop tap.
+var _auto_dir := Vector2i.ZERO
 # In-flight movement tweens, killed by freeze() so nothing keeps sliding or
 # squashing the hero across the result screen after the game ends.
 var _move_tween: Tween    # try_hop / knockback / splash_reset position tween
@@ -128,15 +139,75 @@ func _process(_delta: float) -> void:
 	_revert_idle_if_stopped()  # revert to Idle once movement stops (safe even mid-hop — time check only).
 	if _hopping:
 		return
-	# 누르고 있으면 hop 완료 후 다음 프레임에 연속 hop
+	# 누르고 있으면 hop 완료 후 다음 프레임에 연속 hop (키보드는 수동 모드 — 제스처 래치 해제)
 	if Input.is_action_pressed("move_up"):
+		stop_auto_move()
 		try_hop(0, 1)
 	elif Input.is_action_pressed("move_down"):
+		stop_auto_move()
 		try_hop(0, -1)
 	elif Input.is_action_pressed("move_left"):
+		stop_auto_move()
 		try_hop(1, 0)
 	elif Input.is_action_pressed("move_right"):
+		stop_auto_move()
 		try_hop(-1, 0)
+	elif _auto_dir != Vector2i.ZERO:
+		_auto_step()
+
+# HUD gesture entry point (GameManager forwards hop_requested here). Semi-auto default
+# scheme: only a directional swipe/drag latches (or steers) the cruise; a tap never
+# launches one. A tap brakes a running cruise, or hops a single step from rest — so a
+# stray desktop click (emulate_touch_from_mouse) or a brake-tap that races a silent
+# auto-stop hops once instead of starting an unbounded march.
+# AUTO_MOVE_ENABLED=false restores the old one-hop-per-gesture scheme.
+func apply_gesture(dir: Vector2i, tap: bool) -> void:
+	if not GameConfig.AUTO_MOVE_ENABLED:
+		try_hop(dir.x, dir.y)
+		return
+	if tap:
+		if is_auto_moving():
+			stop_auto_move()
+		else:
+			try_hop(dir.x, dir.y)
+	else:
+		set_auto_move(dir)
+
+# Latch the semi-auto cruise toward dir and hop right away (same first-hop feel as a
+# manual gesture). The FIRST hop of a fresh gesture is deliberate — it is taken even
+# into open water, so the player can swipe to time a log/bridge crossing. Continuation
+# hops (chained by _process) brake at the water's edge instead (see _auto_step). If a
+# hop is already in flight, only the latch changes — _process chains the new direction
+# once the current hop lands (mid-air steering).
+func set_auto_move(dir: Vector2i) -> void:
+	_auto_dir = dir
+	if not _hopping:
+		var before := Vector2i(cx, cz)
+		try_hop(dir.x, dir.y)
+		if Vector2i(cx, cz) == before:
+			stop_auto_move()  # refused on the very first hop (edge / swim lock): nothing to cruise
+
+func stop_auto_move() -> void:
+	_auto_dir = Vector2i.ZERO
+
+func is_auto_moving() -> bool:
+	return _auto_dir != Vector2i.ZERO
+
+# One auto-chained continuation hop (fired by _process after a landing). Brakes the
+# cruise rather than auto-marching into a drown cell — the player must deliberately
+# swipe to time a log/bridge crossing. Bridge columns are not drown cells, so a straight
+# cruise up the bridge keeps crossing. Also brakes when the hop is refused (board edge /
+# swim lock) so the hero never grinds against a wall.
+func _auto_step() -> void:
+	var tcx := GridUtil.clamp_col(cx + _auto_dir.x)
+	var tcz := GridUtil.clamp_row(cz + _auto_dir.y)
+	if LaneConfig.is_drown_cell(tcx, tcz):
+		stop_auto_move()
+		return
+	var before := Vector2i(cx, cz)
+	try_hop(_auto_dir.x, _auto_dir.y)
+	if Vector2i(cx, cz) == before:
+		stop_auto_move()
 
 func try_hop(dx: int, dz: int) -> void:
 	if _hopping or _swimming:
@@ -148,6 +219,7 @@ func try_hop(dx: int, dz: int) -> void:
 		return  # 경계에 막힘
 	cx = nx
 	cz = nz
+	hopped.emit(cx, cz)  # voluntary move committed → MoveTrail paints this cell
 	_hopping = true
 	_hop_voluntary = true  # player-initiated: WaterResolver may latch the swim lock mid-air.
 	_play_move()  # on the Healer glb, start the move (Run) clip — _process reverts to Idle once hopping stops.
@@ -235,6 +307,7 @@ func set_swimming(v: bool) -> void:
 
 # End-of-game (win/lose) freeze: revert to Idle immediately so the Run loop doesn't linger on the results screen after _process turns off.
 func freeze() -> void:
+	stop_auto_move()
 	# Kill in-flight movement tweens (hop/knockback/splash position, hop arc,
 	# squash) so a mid-move hero cannot keep sliding — or stay mid-air/squashed —
 	# across the result screen after the game ends.
@@ -262,6 +335,7 @@ func ride(dx_world: float) -> void:
 
 # 익사 → 안전한 셀로 첨벙 복귀. 진행 중 hop/탑승을 무효화한다.
 func splash_reset(ncx: int, ncz: int) -> void:
+	stop_auto_move()  # forced rescue: never resume the cruise that walked into the water
 	cx = GridUtil.clamp_col(ncx)
 	cz = GridUtil.clamp_row(ncz)
 	_move_token += 1
@@ -286,6 +360,7 @@ func splash_reset(ncx: int, ncz: int) -> void:
 func knockback(away_dir: Vector3) -> void:
 	if away_dir.length_squared() < 0.0001:
 		return
+	stop_auto_move()  # forced push: the player lost control, drop the cruise latch
 	var base_pos := GridUtil.cell_to_world(cx, cz, 0.0)
 	var pushed := base_pos + away_dir.normalized() * GridUtil.TILE_SIZE
 	var cell := GridUtil.world_to_cell(pushed)

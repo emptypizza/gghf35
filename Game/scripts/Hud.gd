@@ -2,12 +2,12 @@ class_name Hud
 extends CanvasLayer
 
 # 상단 점수 HUD + 하단 영웅 소환 카드 3장(TCG식) + 승/패 결과 오버레이.
-# 카드를 탭하면 그 영웅의 glb 호위가 성배 마차 옆에 소환된다(hero_summon_toggled → GameManager._toggle_escort).
-# 다시 탭하면 거둔다. 소환 중인 카드는 위로 솟아오르며 영웅색 테두리로 강조된다.
+# 용병 카드는 현재 화면에만 남기고 입력·소환 기능은 비활성화한다.
+# MERCENARY_CARDS_ENABLED를 다시 켜면 탭으로 호위를 소환/해제하고 카드 상태를 강조한다.
 # 승/패 시 중앙 결과 오버레이(다시 하기/스테이지 선택 버튼 → retry_pressed/menu_pressed)를 띄운다.
 # 편집 패널, 드래그 힌트, 전체 프레임 장식은 여전히 생성하지 않는다.
 
-signal hop_requested(dir: Vector2i)
+signal hop_requested(dir: Vector2i, tap: bool)
 signal retry_pressed
 signal menu_pressed
 signal hero_summon_toggled(index: int)
@@ -35,7 +35,9 @@ const CARD_H := 224.0
 const CARD_GAP := 34.0
 const CARD_RAISE := 18.0   # 소환 중인 카드가 위로 솟는 양
 const CARD_PAD := 12.0
-var _cards: Array = []      # 카드별 노드 묶음 {root, body, tag, color, index}
+const MERCENARY_CARDS_ENABLED := false  # 임시 기능 플래그: 시작 HUD의 용병 카드 3장 입력 차단
+const DISABLED_CARD_MODULATE := Color(0.56, 0.56, 0.56, 0.78)
+var _cards: Array = []      # 카드별 노드 묶음 {root, body, tag, button, color, index}
 var _cards_row: Control     # 카드 행 컨테이너(뷰포트 바닥 앵커)
 
 func _ready() -> void:
@@ -173,8 +175,8 @@ func set_can_pause(v: bool) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	_gesture.handle_event(event, _paused)
 
-func _on_gesture_direction(dir: Vector2i, _glyph: String) -> void:
-	hop_requested.emit(dir)
+func _on_gesture_direction(dir: Vector2i, _glyph: String, tap: bool) -> void:
+	hop_requested.emit(dir, tap)
 
 func has_generated_frame() -> bool:
 	return false
@@ -263,23 +265,25 @@ func _build_card(hero, index: int, pos: Vector2) -> Dictionary:
 	tag.add_child(tag_label)
 	body.add_child(tag)
 
-	# 카드 전체를 덮는 투명 탭 버튼(GUI 입력이 _unhandled_input보다 먼저 소비 → hop 오발 없음).
+	# 카드 전체를 덮는 투명 탭 버튼. 비활성 중에도 카드 영역의 입력을 소비해 hop 오발을 막는다.
 	var btn := Button.new()
 	btn.flat = true
 	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	btn.disabled = not MERCENARY_CARDS_ENABLED
 	btn.size = root.size
 	btn.custom_minimum_size = root.size
 	var empty := StyleBoxEmpty.new()
 	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
 		btn.add_theme_stylebox_override(st, empty)
 	btn.pressed.connect(func() -> void:
-		if _paused:
+		if not MERCENARY_CARDS_ENABLED or _paused:
 			return  # Hud is PROCESS_MODE_ALWAYS — don't toggle escorts on a paused game (swipes are gated the same way)
 		AudioManager.sfx("button")
 		hero_summon_toggled.emit(index))
 	root.add_child(btn)
 
-	return {"root": root, "body": body, "tag": tag, "color": hero.color, "index": index}
+	return {"root": root, "body": body, "tag": tag, "button": btn, "color": hero.color, "index": index}
 
 # 포트레이트 holder: 영웅색 진한 배경 + (있으면)포트레이트 PNG, 없으면 역할 아이콘 벡터.
 func _build_portrait(hero, pos: Vector2, dim: Vector2) -> Control:
@@ -319,11 +323,13 @@ func _apply_card_state(card: Dictionary, summoned: bool) -> void:
 	var body: Panel = card["body"]
 	if not is_instance_valid(body):
 		return
-	body.add_theme_stylebox_override("panel", _card_style(card["color"], summoned))
-	body.position.y = 0.0 if summoned else CARD_RAISE
+	var active := summoned and MERCENARY_CARDS_ENABLED
+	body.add_theme_stylebox_override("panel", _card_style(card["color"], active))
+	body.position.y = 0.0 if active else CARD_RAISE
+	body.modulate = Color.WHITE if MERCENARY_CARDS_ENABLED else DISABLED_CARD_MODULATE
 	var tag = card["tag"]
 	if is_instance_valid(tag):
-		tag.visible = summoned
+		tag.visible = active
 
 func _apply_summoned_states() -> void:
 	for card in _cards:
@@ -336,6 +342,9 @@ func set_summoned(summoned: Dictionary) -> void:
 
 func hero_card_count() -> int:
 	return _cards.size()
+
+func mercenary_cards_enabled() -> bool:
+	return MERCENARY_CARDS_ENABLED
 
 func summoned_count() -> int:
 	return _summoned.size()

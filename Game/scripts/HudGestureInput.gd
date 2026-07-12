@@ -1,7 +1,7 @@
 class_name HudGestureInput
 extends RefCounted
 
-signal direction_resolved(dir: Vector2i, glyph: String)
+signal direction_resolved(dir: Vector2i, glyph: String, tap: bool)
 
 # -1 means no finger is currently latched. On desktop, emulate_touch_from_mouse
 # (project.godot) converts the mouse to screen touch/drag events with index 0,
@@ -38,7 +38,7 @@ func handle_event(event: InputEvent, paused: bool) -> void:
 			_swipe_index = NO_TOUCH
 			if not _swipe_moved:
 				var resolved := resolve_delta(touch.position - _swipe_start)
-				direction_resolved.emit(resolved["dir"], resolved["glyph"])
+				direction_resolved.emit(resolved["dir"], resolved["glyph"], resolved["tap"])
 	elif event is InputEventScreenDrag and _swipe_active:
 		var drag := event as InputEventScreenDrag
 		if drag.index != _swipe_index:
@@ -46,13 +46,16 @@ func handle_event(event: InputEvent, paused: bool) -> void:
 		var d := drag.position - _swipe_start
 		if d.length() >= GameConfig.HUD_DRAG_STEP:
 			var resolved := resolve_delta(d)
-			direction_resolved.emit(resolved["dir"], resolved["glyph"])
+			direction_resolved.emit(resolved["dir"], resolved["glyph"], resolved["tap"])
 			_swipe_start = drag.position
 			_swipe_moved = true
 
+# "tap" distinguishes a stationary tap (below HUD_SWIPE_MIN) from a directional swipe/drag.
+# Semi-auto move needs this: a swipe steers the cruise, while a tap either starts a forward
+# cruise (at rest) or brakes it (while cruising) — see the GameManager hop_requested wiring.
 static func resolve_delta(delta: Vector2) -> Dictionary:
 	if delta.length() < GameConfig.HUD_SWIPE_MIN:
-		return {"dir": Vector2i(0, 1), "glyph": "↑"}
+		return {"dir": Vector2i(0, 1), "glyph": "↑", "tap": true}
 	if absf(delta.x) > absf(delta.y):
-		return {"dir": Vector2i(-1, 0), "glyph": "←"} if delta.x > 0.0 else {"dir": Vector2i(1, 0), "glyph": "→"}
-	return {"dir": Vector2i(0, 1), "glyph": "↑"} if delta.y < 0.0 else {"dir": Vector2i(0, -1), "glyph": "↓"}
+		return {"dir": Vector2i(-1, 0), "glyph": "←", "tap": false} if delta.x > 0.0 else {"dir": Vector2i(1, 0), "glyph": "→", "tap": false}
+	return {"dir": Vector2i(0, 1), "glyph": "↑", "tap": false} if delta.y < 0.0 else {"dir": Vector2i(0, -1), "glyph": "↓", "tap": false}

@@ -168,6 +168,54 @@ func _ready() -> void:
 	_check("moveguide-builds", mg.get_child_count() == 4)
 	mg.free()
 
+	# MoveTrail: 자발적으로 밟은 셀만 칠하는 궤적(단일 MultiMesh, dedup 성장).
+	var mt := MoveTrail.new()
+	add_child(mt)  # _ready가 MultiMeshInstance3D 자식 1개 생성
+	_check("movetrail-builds", mt.get_child_count() == 1)
+	_check("movetrail-stamp-new", mt.stamp_cell(9, 0) and mt.visited_count() == 1 and mt.visible_count() == 1)
+	_check("movetrail-stamp-dedup", not mt.stamp_cell(9, 0) and mt.visited_count() == 1)
+	# 새 칸은 성장하되 MultiMesh 버퍼(instance_count)는 프리할당(COLS*ROWS) 그대로 = 재할당 없음.
+	var mt_mmi := mt.get_child(0) as MultiMeshInstance3D
+	_check("movetrail-stamp-grows",
+		mt.stamp_cell(9, 1) and mt.visited_count() == 2 and mt.visible_count() == 2
+		and mt_mmi.multimesh.instance_count == GridUtil.COLS * GridUtil.ROWS)
+	_check("movetrail-oob-ignored",
+		not mt.stamp_cell(-1, 0) and not mt.stamp_cell(GridUtil.COLS, 0) and mt.visited_count() == 2)
+	# 물 정책: 열린 물칸(익사칸)은 궤적에서 스킵, 안전한 다리 칸은 칠한다.
+	_check("movetrail-drown-policy",
+		LaneConfig.is_drown_cell(0, 6) and not LaneConfig.is_drown_cell(LaneConfig.bridge_center(), 6))
+	mt.free()
+
+	# Player.hopped 신호는 자발적 이동(try_hop)에서만 나온다 — 넉백/첨벙 구출은 제외("자발적만").
+	var mh_prev_mute := AudioManager.is_muted()
+	AudioManager._muted = true  # try_hop이 "hop" SFX 재생 — exit-time 오디오 경고 회피.
+	var mhp := Player.new()
+	add_child(mhp)  # try_hop의 create_tween이 tree를 필요로 함.
+	mhp.cx = 9
+	mhp.cz = 5
+	mhp.position = GridUtil.cell_to_world(9, 5, 0.0)
+	var mh_hops := {"n": 0, "last": Vector2i(-1, -1)}
+	mhp.hopped.connect(func(cx: int, cz: int) -> void:
+		mh_hops["n"] += 1
+		mh_hops["last"] = Vector2i(cx, cz))
+	mhp.try_hop(0, 1)  # 자발적 → 신호 1
+	_check("hopped-fires-on-voluntary", mh_hops["n"] == 1 and mh_hops["last"] == Vector2i(9, 6))
+	mhp._hopping = false
+	mhp.knockback(Vector3(1, 0, 0))  # 강제 → 신호 없음
+	_check("hopped-silent-on-knockback", mh_hops["n"] == 1)
+	mhp._hopping = false
+	mhp.splash_reset(9, 4)  # 강제 구출 → 신호 없음
+	_check("hopped-silent-on-splash", mh_hops["n"] == 1)
+	# 반자동 주행도 try_hop 경유 → 궤적이 칠해진다(주행 칸 커버 확인).
+	mhp._hopping = false
+	mhp.cx = 9
+	mhp.cz = 5
+	mhp.position = GridUtil.cell_to_world(9, 5, 0.0)
+	mhp.set_auto_move(Vector2i(0, 1))
+	_check("hopped-fires-on-auto-move", mh_hops["n"] == 2 and mh_hops["last"] == Vector2i(9, 6))
+	mhp.free()
+	AudioManager._muted = mh_prev_mute
+
 	# 영웅 로스터 데이터: 3명, 포트레이트는 빈값이거나 실제 존재, 역할 아이콘은 정의된 셋 중 하나
 	var roster_ok := HeroRoster.all().size() == 3
 	for h in HeroRoster.all():
@@ -181,10 +229,12 @@ func _ready() -> void:
 	_check("board-hash-deterministic",
 		Board._hash2(3, 7) == Board._hash2(3, 7) and Board._hash2(3, 7) != Board._hash2(4, 7))
 
-	# HUD: 상단 점수 HUD + 하단 영웅 소환 카드 3장. 중앙 GUI/전체 프레임은 여전히 생성하지 않는다.
+	# HUD: 용병 카드 3장은 화면에 남지만 현재 모두 비활성. 중앙 GUI/전체 프레임은 여전히 생성하지 않는다.
 	var hud := Hud.new()
 	add_child(hud)
-	_check("hud-cards", hud.hero_card_count() == HeroRoster.count() and not hud.has_generated_frame())
+	_check("hud-cards", hud.hero_card_count() == HeroRoster.count()
+		and not hud.mercenary_cards_enabled()
+		and not hud.has_generated_frame())
 	hud.set_summoned({0: true, 2: true})
 	_check("hud-summon-state-api", hud.summoned_count() == 2)
 	# 결과 오버레이: show_result → 실가시성 true + 요약 채움. 버튼 pressed → retry/menu 시그널 emit. hide → false.
@@ -204,23 +254,22 @@ func _ready() -> void:
 	_check("hud-result-buttons-emit", res_fired["retry"] and res_fired["menu"])
 	hud.hide_result()
 	_check("hud-result-hidden", not hud.result_visible())
-	# MEDIUM-UI-9 — hero card taps while paused must not fire the summon toggle (Hud is PROCESS_MODE_ALWAYS
-	# so buttons still press during pause — gate on _paused like swipes). Emits normally after unpause.
+	# 용병 카드 기능 플래그가 꺼진 동안 3장 모두 disabled이며, pressed를 직접 발생시켜도 소환 신호가 새지 않는다.
 	var pg_toggles := {"n": 0}
 	hud.hero_summon_toggled.connect(func(_i: int) -> void: pg_toggles["n"] += 1)
-	var pg_btn: Button = null
-	for pg_ch in (hud._cards[0]["root"] as Control).get_children():
-		if pg_ch is Button:
-			pg_btn = pg_ch as Button
+	var pg_cards_disabled := true
+	for pg_card in hud._cards:
+		var card_button: Button = pg_card["button"]
+		pg_cards_disabled = pg_cards_disabled and card_button.disabled
+	var pg_btn: Button = hud._cards[0]["button"]
 	var pg_prev_mute := AudioManager.is_muted()
 	AudioManager._muted = true
 	hud._paused = true
 	pg_btn.emit_signal("pressed")
-	var pg_paused_blocked: bool = pg_toggles["n"] == 0
 	hud._paused = false
 	pg_btn.emit_signal("pressed")
 	AudioManager._muted = pg_prev_mute
-	_check("hud-card-tap-paused-gated", pg_paused_blocked and pg_toggles["n"] == 1)
+	_check("hud-cards-disabled", pg_cards_disabled and pg_toggles["n"] == 0)
 	hud.free()
 
 	# Refactor helpers: central config, gesture resolver, enemy spawn fallback, water helper.
@@ -229,6 +278,133 @@ func _ready() -> void:
 	var tap := HudGestureInput.resolve_delta(Vector2.ZERO)
 	var swipe_right := HudGestureInput.resolve_delta(Vector2(200, 0))
 	_check("gesture-resolver", tap["dir"] == Vector2i(0, 1) and swipe_right["dir"] == Vector2i(-1, 0))
+	# Tap flag: a stationary tap resolves tap=true, a real swipe tap=false (semi-auto
+	# move uses this to tell "brake" apart from "steer").
+	_check("gesture-tap-flag", tap["tap"] and not swipe_right["tap"])
+
+	# Gesture events end-to-end: press+release in place emits a forward tap; a drag past
+	# HUD_DRAG_STEP emits a non-tap steering direction.
+	var ag := HudGestureInput.new()
+	var ag_got := {"n": 0, "dir": Vector2i.ZERO, "tap": false}
+	ag.direction_resolved.connect(func(dir: Vector2i, _g: String, is_tap: bool) -> void:
+		ag_got["n"] += 1
+		ag_got["dir"] = dir
+		ag_got["tap"] = is_tap)
+	var ag_press := InputEventScreenTouch.new()
+	ag_press.pressed = true
+	ag_press.index = 0
+	ag_press.position = Vector2(500, 900)
+	var ag_release := InputEventScreenTouch.new()
+	ag_release.pressed = false
+	ag_release.index = 0
+	ag_release.position = Vector2(500, 900)
+	ag.handle_event(ag_press, false)
+	ag.handle_event(ag_release, false)
+	_check("gesture-tap-event", ag_got["n"] == 1 and ag_got["dir"] == Vector2i(0, 1) and ag_got["tap"])
+	ag.handle_event(ag_press, false)
+	var ag_drag := InputEventScreenDrag.new()
+	ag_drag.index = 0
+	ag_drag.position = ag_press.position + Vector2(GameConfig.HUD_DRAG_STEP + 10.0, 0.0)
+	ag.handle_event(ag_drag, false)
+	_check("gesture-drag-steers", ag_got["n"] == 2 and ag_got["dir"] == Vector2i(-1, 0) and not ag_got["tap"])
+
+	# Semi-auto cruise: set_auto_move hops immediately and keeps the latch; each landing
+	# chains the next hop; stop_auto_move releases the latch without touching the
+	# in-flight hop.
+	var am_prev_mute := AudioManager.is_muted()
+	AudioManager._muted = true  # try_hop plays the "hop" SFX — avoid the exit-time audio warning.
+	var amp := Player.new()
+	add_child(amp)  # try_hop's create_tween needs the tree.
+	amp.cx = 9
+	amp.cz = 0
+	amp.position = GridUtil.cell_to_world(9, 0, 0.0)
+	amp.set_auto_move(Vector2i(0, 1))
+	_check("auto-move-first-hop", amp.cz == 1 and amp.is_hopping() and amp.is_auto_moving())
+	amp._hopping = false  # simulate the hop landing
+	amp._auto_step()
+	_check("auto-move-chains", amp.cz == 2 and amp.is_auto_moving())
+	amp.stop_auto_move()
+	_check("auto-move-stop", not amp.is_auto_moving())
+	amp.free()
+	# A cruise into the board edge stops instead of grinding against it.
+	var bmp := Player.new()
+	add_child(bmp)
+	bmp.cx = 9
+	bmp.cz = GridUtil.ROWS - 1
+	bmp.position = GridUtil.cell_to_world(9, GridUtil.ROWS - 1, 0.0)
+	bmp.set_auto_move(Vector2i(0, 1))
+	_check("auto-move-edge-stops", bmp.cz == GridUtil.ROWS - 1 and not bmp.is_auto_moving() and not bmp.is_hopping())
+	bmp.free()
+	# The swim hop-lock refuses the cruise step, which drops the latch (no auto
+	# chain-hop cheese across water while drowning).
+	var smp := Player.new()
+	add_child(smp)
+	smp.cx = 2
+	smp.cz = 6
+	smp.position = GridUtil.cell_to_world(2, 6, 0.0)
+	smp.set_swimming(true)
+	smp.set_auto_move(Vector2i(0, 1))
+	_check("auto-move-swim-stops", smp.cz == 6 and not smp.is_auto_moving())
+	smp.free()
+	# Forced moves clear the latch: a splash rescue or a knockback must not resume the
+	# cruise that walked the player into the hazard.
+	var fmp := Player.new()
+	add_child(fmp)
+	fmp.cx = 5
+	fmp.cz = 5
+	fmp.position = GridUtil.cell_to_world(5, 5, 0.0)
+	fmp.set_auto_move(Vector2i(1, 0))
+	fmp.splash_reset(5, 4)
+	_check("auto-move-splash-clears", not fmp.is_auto_moving())
+	fmp._hopping = false
+	fmp.set_auto_move(Vector2i(1, 0))
+	fmp.knockback(Vector3(1, 0, 0))
+	_check("auto-move-knockback-clears", not fmp.is_auto_moving())
+	fmp.free()
+	# Gesture glue (Player.apply_gesture — the hop_requested handler): a tap from rest
+	# hops ONCE and never cruises; a swipe starts/steers the cruise; a tap while cruising
+	# brakes it.
+	var agp := Player.new()
+	add_child(agp)
+	agp.cx = 9
+	agp.cz = 0
+	agp.position = GridUtil.cell_to_world(9, 0, 0.0)
+	agp.apply_gesture(Vector2i(0, 1), true)  # tap from rest = single hop, no cruise
+	_check("gesture-glue-tap-hops-once", agp.cz == 1 and not agp.is_auto_moving())
+	agp._hopping = false
+	agp.apply_gesture(Vector2i(0, 1), false)  # swipe = start cruise (hops immediately)
+	_check("gesture-glue-swipe-starts", agp.cz == 2 and agp.is_auto_moving())
+	agp.apply_gesture(Vector2i(1, 0), false)  # swipe again = steer (in-flight hop untouched)
+	_check("gesture-glue-swipe-steers", agp._auto_dir == Vector2i(1, 0))
+	agp.apply_gesture(Vector2i(0, 1), true)  # tap while cruising = brake
+	_check("gesture-glue-tap-brakes", not agp.is_auto_moving())
+	agp.free()
+	# Water-edge look-ahead: a continuation hop stops at the river bank (drown cell)
+	# instead of auto-marching in; the deliberate first swipe-hop is unaffected.
+	var rmp := Player.new()
+	add_child(rmp)
+	rmp.cx = 12  # non-bridge column (is_bridge_col false) -> row 6 is a drown cell
+	rmp.cz = 4
+	rmp.position = GridUtil.cell_to_world(12, 4, 0.0)
+	rmp.set_auto_move(Vector2i(0, 1))  # deliberate first hop 4 -> 5 (grass)
+	_check("auto-move-river-approach", rmp.cz == 5 and rmp.is_auto_moving())
+	rmp._hopping = false
+	rmp._auto_step()  # continuation toward row 6 (drown) -> brake at the bank
+	_check("auto-move-brakes-at-water-edge", rmp.cz == 5 and not rmp.is_auto_moving())
+	rmp.free()
+	# The bridge column is not a drown cell, so a straight cruise crosses it.
+	var bcp := Player.new()
+	add_child(bcp)
+	bcp.cx = LaneConfig.bridge_center()
+	bcp.cz = 5
+	bcp.position = GridUtil.cell_to_world(LaneConfig.bridge_center(), 5, 0.0)
+	bcp.set_auto_move(Vector2i(0, 1))  # 5 -> 6 (bridge, safe)
+	_check("auto-move-bridge-first", bcp.cz == 6 and bcp.is_auto_moving())
+	bcp._hopping = false
+	bcp._auto_step()  # 6 -> 7 (bridge, safe) continues
+	_check("auto-move-crosses-bridge", bcp.cz == 7 and bcp.is_auto_moving())
+	bcp.free()
+	AudioManager._muted = am_prev_mute
 	var fallback := EnemySpawner.fallback_spawn_cell(Vector2i(GridUtil.COLS / 2, 0))
 	_check("enemy-spawner-fallback", absi(fallback.x - GridUtil.COLS / 2) + absi(fallback.y - 0) >= GameConfig.ENEMY_MIN_SPAWN_DISTANCE)
 	# 스폰 셀 물 레인 리젝트(#9b): 지상 적이 강에 스폰되면 도하 금지 가드(LaneConfig.ground_step)가
@@ -681,6 +857,57 @@ func _ready() -> void:
 				for sp_a in sp_data.get_animations():
 					sp_anims.append(sp_a.get_name())
 	_check("spine-onigirl-loads", sp_ok and sp_anims.size() > 0)
+
+	# E2E semi-auto move: boot the REAL game scene (Main.tscn) inside the test tree,
+	# inject ONE forward SWIPE through the OS input pipeline, and assert the hero cruises
+	# 3+ rows forward on its own (one directional gesture = continuous movement, the
+	# mobile default). A swipe — not a tap — because a tap no longer starts a cruise.
+	# Async section — keep it last so every synchronous check above runs first.
+	var e2e_prev_mute := AudioManager.is_muted()
+	AudioManager._muted = true
+	var e2e_main: Node = (load("res://Main.tscn") as PackedScene).instantiate()
+	add_child(e2e_main)
+	await get_tree().process_frame  # let GameManager._ready build the board/actors
+	var e2e_player: Player = null
+	var e2e_stack: Array = [e2e_main]
+	while not e2e_stack.is_empty():
+		var e2e_n: Node = e2e_stack.pop_back()
+		if e2e_n is Player:
+			e2e_player = e2e_n
+			break
+		e2e_stack.append_array(e2e_n.get_children())
+	var e2e_found := e2e_player != null
+	var e2e_start := e2e_player.cz if e2e_found else 0
+	if e2e_found:
+		var e2e_press := InputEventScreenTouch.new()
+		e2e_press.pressed = true
+		e2e_press.index = 0
+		e2e_press.position = Vector2(540, 1400)  # mid-screen: below the top bar, above the hero cards
+		Input.parse_input_event(e2e_press)
+		var e2e_drag := InputEventScreenDrag.new()
+		e2e_drag.index = 0
+		e2e_drag.position = Vector2(540, 1200)  # 200px upward (screen -y) = forward swipe, non-tap
+		Input.parse_input_event(e2e_drag)
+		var e2e_rel := InputEventScreenTouch.new()
+		e2e_rel.pressed = false
+		e2e_rel.index = 0
+		e2e_rel.position = Vector2(540, 1200)
+		Input.parse_input_event(e2e_rel)
+	var e2e_max := e2e_start
+	var e2e_t := 0.0
+	while e2e_found and e2e_t < 1.3:  # generous cruise window (a hop is 0.12s + chain)
+		await get_tree().process_frame
+		e2e_t += get_process_delta_time()
+		e2e_max = maxi(e2e_max, e2e_player.cz)
+	_check("auto-move-e2e-swipe-cruise", e2e_found and e2e_max - e2e_start >= 3)
+	e2e_main.free()  # synchronous free: nothing of the game outlives the selftest summary
+	# The booted game started the gameplay BGM. Stop it AND drop the stream, then give the
+	# audio mix thread a beat to release its playback — quitting sooner races that release
+	# and reports the WAV as leaked at exit (one process_frame is not always enough).
+	AudioManager.stop_bgm()
+	AudioManager._bgm_player.stream = null
+	await get_tree().create_timer(0.1).timeout
+	AudioManager._muted = e2e_prev_mute
 
 	print("[selftest] ALL PASS" if _fail == 0 else "[selftest] %d FAIL" % _fail)
 	get_tree().quit(0 if _fail == 0 else 1)
