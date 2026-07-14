@@ -20,6 +20,8 @@ const SFX := {
 	"hover": "res://audio/sfx_btn_hover.wav",
 	"coin": "res://audio/sfx_orb_get.wav",
 	"coin_alt": "res://audio/sfx_orb_get_alt.wav",
+	"coin_chime": "res://audio/sfx_coin_chime.wav",   # bright two-hit chime — first coin lands on the pill
+	"coin_tick": "res://audio/sfx_coin_arrive.wav",   # tiny 60ms tick per coin arrival
 	"hop": "res://audio/sfx_tap.wav",
 	"swipe": "res://audio/sfx_swipe.wav",
 	"hit": "res://audio/sfx_wall_hit.wav",
@@ -97,7 +99,10 @@ func _on_bgm_finished() -> void:
 		_bgm_player.play()  # 끝나면 처음부터 다시(루프)
 
 # ── SFX ────────────────────────────────────────────────────────
-func sfx(event: String, pitch_var: float = 0.0) -> void:
+# pitch_base: deterministic pitch multiplier (e.g. combo chime rising by semitones);
+# pitch_var adds random variation on top: final pitch = pitch_base * (1 ± pitch_var).
+# volume_db_offset lets quiet accents (coin ticks) sit under the mix without a new bus.
+func sfx(event: String, pitch_var: float = 0.0, pitch_base: float = 1.0, volume_db_offset: float = 0.0) -> void:
 	if _muted:
 		return
 	var stream := _load(SFX.get(event, ""))
@@ -106,8 +111,11 @@ func sfx(event: String, pitch_var: float = 0.0) -> void:
 	var p := _sfx_pool[_sfx_next]
 	_sfx_next = (_sfx_next + 1) % _sfx_pool.size()
 	p.stream = stream
-	p.volume_db = _sfx_volume_db
-	p.pitch_scale = 1.0 + (randf() * 2.0 - 1.0) * pitch_var if pitch_var > 0.0 else 1.0
+	p.volume_db = _sfx_volume_db + volume_db_offset
+	var pitch := pitch_base
+	if pitch_var > 0.0:
+		pitch *= 1.0 + (randf() * 2.0 - 1.0) * pitch_var
+	p.pitch_scale = maxf(0.05, pitch)
 	p.play()
 
 # ── 설정 ───────────────────────────────────────────────────────

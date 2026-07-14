@@ -16,6 +16,10 @@ var _hp_bar: ProgressBar
 var _score_label: Label
 var _best_label: Label
 var _coin_label: Label
+var _coin_pill: Control        # top-right coin pill (punch target for coin arrivals)
+var _fx_layer: Node2D          # coin-fly FX container — last child so FX draws above the pill
+var _pill_punch_tween: Tween
+var _pill_flash_tween: Tween
 var _pause_btn: Button
 var _gesture := HudGestureInput.new()
 var _paused := false
@@ -46,6 +50,10 @@ func _ready() -> void:
 	_build_top_bar()
 	_build_bottom_cards()
 	_build_result_overlay()
+	# Coin-fly FX container — added LAST so flying coins/float text draw above the
+	# coin pill (canvas items paint in tree order within this layer).
+	_fx_layer = Node2D.new()
+	add_child(_fx_layer)
 
 func _panel_style(bg: Color, radius: int, border_col: Color = Color(0, 0, 0, 0), border_w: int = 0) -> StyleBoxFlat:
 	return HudTheme.panel_style(bg, radius, border_col, border_w)
@@ -128,7 +136,9 @@ func _build_top_bar() -> void:
 	coin_pill.offset_right = coin_right
 	coin_pill.offset_top = top_margin + 4.0
 	coin_pill.offset_bottom = top_margin + 74.0
+	coin_pill.pivot_offset = Vector2(coin_w, 70.0) * 0.5  # scale punches pop from the center
 	add_child(coin_pill)
+	_coin_pill = coin_pill
 	coin_pill.add_child(_coin_icon(Vector2(34, 35), 22))
 
 	_coin_label = _label("0", 36, Color(1, 0.86, 0.3))
@@ -359,6 +369,115 @@ func set_score(score: int, best: int) -> void:
 
 func set_coins(n: int) -> void:
 	_coin_label.text = str(n)
+
+# ── Coin pickup FX (cashwalk-style fly-to-pill burst) ──────────────────────
+# play_coin_burst: spawn `count` small coins at screen position `from`, pop them
+# outward, then fly each one (staggered) along a quadratic bezier arc into the
+# top-right coin pill. `on_first_arrival` fires exactly once when the FIRST coin
+# lands — GameManager uses it to bump the label and play the reward chime, so the
+# number ticks up the moment a coin visually hits the pill (not at kill time).
+func play_coin_burst(from: Vector2, count: int, on_first_arrival: Callable) -> void:
+	if not is_instance_valid(_fx_layer):
+		return
+	# Capture the pill center ONCE at spawn: flights last <1s and safe margins do
+	# not shift mid-flight, so re-reading the rect per arrival is pointless work.
+	var target := _coin_pill_center()
+	var state := {"first": true}
+	for i in maxi(count, 1):
+		_launch_coin(from, target, i, state, on_first_arrival)
+
+func _coin_pill_center() -> Vector2:
+	if is_instance_valid(_coin_pill):
+		return _coin_pill.get_global_rect().get_center()
+	return Vector2(GameConfig.DESIGN_WIDTH - 260.0, 110.0)  # sane fallback near the pill's usual spot
+
+# One coin: pop outward (QUAD out + a little spin) -> stagger -> ease-in bezier
+# flight (scale 1.0 -> 0.7) -> arrival. The tween is bound to the coin node, so if
+# the coin is freed early (HUD teardown) the whole chain dies with it; callbacks
+# that outlive the coin guard with is_instance_valid.
+func _launch_coin(from: Vector2, target: Vector2, index: int, state: Dictionary, on_first_arrival: Callable) -> void:
+	var coin := HudTheme.coin_icon(from, 14.0)
+	coin.add_child(HudTheme.disc(-5.0, -6.0, 4.0, Color(1.0, 0.97, 0.82)))  # off-center glint so the spin reads
+	coin.scale = Vector2.ZERO
+	_fx_layer.add_child(coin)
+	var pop := from + Vector2.from_angle(randf() * TAU) * randf_range(
+		GameConfig.COIN_FX_POP_RADIUS_MIN, GameConfig.COIN_FX_POP_RADIUS_MAX)
+	# Quadratic bezier control point: midpoint pushed sideways (alternating per coin)
+	# so the flock arcs into the pill instead of beelining.
+	var side := 1.0 if (index % 2) == 0 else -1.0
+	var ctrl := pop.lerp(target, 0.5) \
+		+ (target - pop).orthogonal().normalized() * ((target - pop).length() * GameConfig.COIN_FX_ARC_FRAC * side)
+	var tw := coin.create_tween()
+	tw.tween_property(coin, "position", pop, GameConfig.COIN_FX_POP_TIME) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(coin, "scale", Vector2.ONE, GameConfig.COIN_FX_POP_TIME) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(coin, "rotation", randf_range(-1.6, 1.6), GameConfig.COIN_FX_POP_TIME)
+	tw.tween_interval(0.02 + float(index) * GameConfig.COIN_FX_STAGGER)
+	tw.tween_method(_coin_flight_step.bind(coin, pop, ctrl, target), 0.0, 1.0, GameConfig.COIN_FX_FLY_TIME) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_callback(_finish_coin.bind(coin, state, on_first_arrival))
+
+# Flight interpolator (t is already eased by the tween): quadratic bezier position
+# plus a shrink to 0.7 as the coin "drops into" the pill.
+func _coin_flight_step(t: float, coin: Node2D, pop: Vector2, ctrl: Vector2, target: Vector2) -> void:
+	if not is_instance_valid(coin):
+		return
+	coin.position = pop.lerp(ctrl, t).lerp(ctrl.lerp(target, t), t)
+	coin.scale = Vector2.ONE * lerpf(1.0, 0.7, t)
+
+func _finish_coin(coin: Node2D, state: Dictionary, on_first_arrival: Callable) -> void:
+	if is_instance_valid(coin):
+		coin.queue_free()
+	AudioManager.sfx("coin_tick", 0.12, 1.0, GameConfig.COIN_FX_TICK_DB)  # quiet varied tick per landing
+	if state.get("first", false):
+		state["first"] = false
+		if on_first_arrival.is_valid():
+			on_first_arrival.call()  # GameManager: label bump + full pill punch + chime
+	else:
+		punch_coin_pill(0.45)  # follow-up coins keep the pill alive with micro punches
+
+# Pill punch: center-pivot scale 1.0 -> (1 + 0.22*strength) -> 1.0 with TRANS_BACK,
+# plus an over-unity gold flash on the label (clamps to bright yellow, reads as a glint).
+func punch_coin_pill(strength: float = 1.0) -> void:
+	if not is_instance_valid(_coin_pill):
+		return
+	if _pill_punch_tween != null and _pill_punch_tween.is_valid():
+		_pill_punch_tween.kill()
+	_coin_pill.scale = Vector2.ONE
+	var peak := 1.0 + 0.22 * clampf(strength, 0.0, 2.0)
+	_pill_punch_tween = create_tween()
+	_pill_punch_tween.tween_property(_coin_pill, "scale", Vector2.ONE * peak, 0.07) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_pill_punch_tween.tween_property(_coin_pill, "scale", Vector2.ONE, 0.18) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if is_instance_valid(_coin_label):
+		if _pill_flash_tween != null and _pill_flash_tween.is_valid():
+			_pill_flash_tween.kill()
+		_coin_label.modulate = Color(1.9, 1.75, 1.1)
+		_pill_flash_tween = create_tween()
+		_pill_flash_tween.tween_property(_coin_label, "modulate", Color.WHITE, 0.3)
+
+# Floating reward text ("+1") at the kill's screen position: rises and fades out.
+func show_coin_float_text(from: Vector2, text: String = "+1") -> void:
+	if not is_instance_valid(_fx_layer):
+		return
+	var l := HudTheme.label(text, 46, Color(1.0, 0.88, 0.35))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.size = Vector2(160, 60)
+	l.position = from - Vector2(80.0, 92.0)  # centered above the kill point
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fx_layer.add_child(l)
+	var tw := l.create_tween()
+	tw.tween_property(l, "position:y", l.position.y - GameConfig.COIN_FX_FLOAT_RISE, GameConfig.COIN_FX_FLOAT_TIME) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(l, "modulate:a", 0.0, GameConfig.COIN_FX_FLOAT_TIME) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_callback(l.queue_free)
+
+# Selftest accessor: live coin-FX node count (coins + float labels).
+func coin_fx_node_count() -> int:
+	return _fx_layer.get_child_count() if is_instance_valid(_fx_layer) else 0
 
 # 중앙 결과 오버레이를 코드-빌드한다: 딤 배경(풀스크린) + 중앙 패널(타이틀·요약·버튼 2개).
 # 트리 최상단(마지막 자식)이라 상단바·카드 위에 뜬다. 배경은 mouse_filter STOP이라 게임오버 화면

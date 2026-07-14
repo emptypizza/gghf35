@@ -911,6 +911,42 @@ func _ready() -> void:
 					sp_anims.append(sp_a.get_name())
 	_check("spine-onigirl-loads", sp_ok and sp_anims.size() > 0)
 
+	# ── Coin pickup FX (cashwalk-style fly-to-pill burst) ──────────────────
+	# Pure static helpers on GameManager (loaded by path — no class_name/cache dependency).
+	var gm_script: Variant = load("res://scripts/GameManager.gd")
+	_check("coin-combo-pitch-base", is_equal_approx(gm_script.combo_pitch(0), 1.0))
+	var cp_mono := true
+	for cpi in range(1, 12):
+		if gm_script.combo_pitch(cpi) < gm_script.combo_pitch(cpi - 1) - 0.00001:
+			cp_mono = false
+	_check("coin-combo-pitch-monotone", cp_mono)
+	_check("coin-combo-pitch-cap",
+		is_equal_approx(gm_script.combo_pitch(99), pow(2.0, GameConfig.COIN_FX_PITCH_CAP / 12.0))
+		and gm_script.combo_pitch(99) <= 1.5 + 0.001)
+	_check("coin-burst-count-ramp",
+		gm_script.coin_burst_count(0) == GameConfig.COIN_FX_BURST_BASE
+		and gm_script.coin_burst_count(2) == GameConfig.COIN_FX_BURST_BASE + 2
+		and gm_script.coin_burst_count(99) == GameConfig.COIN_FX_BURST_MAX)
+
+	# Burst FX lifecycle on a bare Hud: nodes spawn, tweens run even headless, and
+	# everything self-cleans; the first-arrival callback fires exactly once.
+	# Async (awaits a SceneTreeTimer) — sits with the async tail after the sync checks.
+	var cb_prev_mute := AudioManager.is_muted()
+	AudioManager._muted = true  # arrivals fire coin ticks/chime — keep the selftest silent
+	var cb_hud := Hud.new()
+	add_child(cb_hud)
+	var cb_first: Array = []
+	cb_hud.play_coin_burst(Vector2(540, 1100), 5, func() -> void: cb_first.append(1))
+	cb_hud.show_coin_float_text(Vector2(540, 1100))
+	var cb_spawned: int = cb_hud.coin_fx_node_count()
+	# Full lifetime: pop 0.14 + stagger <=0.25 + fly 0.4 (float text 0.6) — 1.6s covers it.
+	await get_tree().create_timer(1.6).timeout
+	_check("coin-burst-spawns-fx-nodes", cb_spawned == 6)  # 5 coins + 1 float label
+	_check("coin-burst-autocleans", cb_hud.coin_fx_node_count() == 0)
+	_check("coin-burst-first-arrival-once", cb_first.size() == 1)
+	cb_hud.free()
+	AudioManager._muted = cb_prev_mute
+
 	# E2E semi-auto move: boot the REAL game scene (Main.tscn) inside the test tree,
 	# inject ONE forward SWIPE through the OS input pipeline, and assert the hero cruises
 	# 3+ rows forward on its own (one directional gesture = continuous movement, the
@@ -953,6 +989,33 @@ func _ready() -> void:
 		e2e_t += get_process_delta_time()
 		e2e_max = maxi(e2e_max, e2e_player.cz)
 	_check("auto-move-e2e-swipe-cruise", e2e_found and e2e_max - e2e_start >= 3)
+
+	# Deferred coin label: on a kill the label stays put (only the logical _coins
+	# advances), then updates when the first coin ARRIVES at the pill; _finalize_run
+	# must hard-sync the label even with a burst still in flight. Runs on the live
+	# E2E game — its GameManager/Hud/camera are all real.
+	var lc_gm: Node = e2e_main  # Main.tscn root carries GameManager.gd
+	lc_gm.set_process(false)    # freeze combat/spawn ticking: no stray kills during the awaits
+	var lc_hud: Hud = lc_gm._hud
+	var lc_before: int = lc_gm._coins
+	var lc_best_before: int = SaveManager._data["best_score"]
+	var lc_coins_before: int = SaveManager.get_total_coins()
+	lc_hud.set_coins(lc_before)  # hard baseline: cruise kills above may still have bursts in flight
+	lc_gm._on_enemy_killed(Vector3(9.0, 0.0, 9.0))
+	var lc_label_stale: bool = lc_hud._coin_label.text == str(lc_before)
+	var lc_logic_sync: bool = lc_gm._coins == lc_before + 1
+	await get_tree().create_timer(1.2).timeout  # first arrival lands at ~0.6s
+	_check("coin-label-deferred-until-arrival",
+		lc_label_stale and lc_logic_sync and lc_hud._coin_label.text == str(lc_gm._coins))
+	lc_gm._on_enemy_killed(Vector3(9.0, 0.0, 9.0))  # second burst still in flight...
+	lc_gm._finalize_run()                            # ...finalize must pin the label anyway
+	_check("coin-label-finalize-syncs", lc_hud._coin_label.text == str(lc_gm._coins))
+	# Undo the two test coins and any best-score bump so repeated selftest runs
+	# don't inflate the on-disk save (finalize committed it above).
+	SaveManager.add_coins(lc_coins_before - SaveManager.get_total_coins())
+	SaveManager._data["best_score"] = lc_best_before
+	SaveManager.commit()
+
 	e2e_main.free()  # synchronous free: nothing of the game outlives the selftest summary
 	# The booted game started the gameplay BGM. Stop it AND drop the stream, then give the
 	# audio mix thread a beat to release its playback — quitting sooner races that release

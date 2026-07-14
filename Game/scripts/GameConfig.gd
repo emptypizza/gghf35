@@ -71,6 +71,27 @@ const AUTO_MOVE_ENABLED := true
 # a strong enemy (HP 2-3) in ~1-1.5s of trail contact. 0 disables the DoT.
 const TRAIL_DOT_DPS := 2.0
 
+# --- Coin pickup FX (cashwalk-style fly-to-pill burst on enemy kill) ---
+# Visual coins pop outward at the kill's screen position, then fly along a bezier
+# arc into the top-right coin pill. The label update is deferred to the FIRST coin
+# arrival (chime + pill punch land together). All distances are design-canvas px.
+const COIN_FX_BURST_BASE := 4          # visual coins per kill at combo 0
+const COIN_FX_BURST_MAX := 7           # visual coin cap as the combo grows
+const COIN_FX_POP_RADIUS_MIN := 40.0   # outward pop distance range
+const COIN_FX_POP_RADIUS_MAX := 90.0
+const COIN_FX_POP_TIME := 0.14         # pop-out duration (s)
+const COIN_FX_STAGGER := 0.045         # per-coin flight start stagger (s)
+const COIN_FX_FLY_TIME := 0.4          # bezier flight time to the pill (s)
+const COIN_FX_ARC_FRAC := 0.22         # bezier control-point sideways offset (fraction of flight distance)
+const COIN_FX_COMBO_WINDOW := 2.0      # kills within this window raise the combo (s)
+const COIN_FX_PITCH_STEP := 1.0        # chime pitch rise per combo step (semitones)
+const COIN_FX_PITCH_CAP := 7.0         # chime pitch cap (semitones; 7 ≈ 1.5x)
+const COIN_FX_COMBO_ZOOM_MIN := 3      # combo count where the tiny punch zoom starts
+const COIN_FX_COMBO_ZOOM := 0.45       # gentle push-in kick (ortho size delta, well below CAMERA_SUMMON_PUNCH)
+const COIN_FX_FLOAT_RISE := 90.0       # "+1" float text rise (px)
+const COIN_FX_FLOAT_TIME := 0.6        # "+1" float text lifetime (s)
+const COIN_FX_TICK_DB := -6.0          # per-arrival tick loudness offset (dB, quiet under the chime)
+
 const TEXT_HQ := "도터 본부"
 const TEXT_BEST_PREFIX := "최고"
 const TEXT_DRAG_HINT := "드래그해서 이동"

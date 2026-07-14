@@ -49,6 +49,7 @@ created: 2026-06-14
 - **클리어**: 성배마차가 끝 행의 **빛나는 포탈**에 도달.
 - **게임오버**: 성배 HP 0.
 - **스코어** = 마차가 전진한 행 수, **BEST** 세션 최고, **코인** = 적 처치 누적.
+  - **코인 획득 연출(2026-07-14)**: 처치 지점(처치 순간 1회 unproject)에서 코인들이 팝 → 우상단 pill로 베지어 아크 비행(캐시워크식). 논리 지급(`_coins`/`SaveManager`)은 처치 즉시 **동기**(치명타 커밋 순서 유지), **HUD 라벨 갱신만 첫 코인 도착 콜백으로 지연** — 그 순간 pill 펀치 + `coin_chime`. 2.0s 내 연속 처치는 차임 피치 반음씩 상승(+7반음 캡, `GameManager.combo_pitch`) + 코인 4→7개 + 콤보 3부터 약한 punch_zoom. 런 종료(`_finalize_run`)/재시작은 라벨 강제 동기화. 상세: [골드 획득 연출 설계](../260714-gold-pickup-fx/design.md).
 - 영웅 로스터: **라비 / 소희 / 아론**. **게임 시작 시 마차 주변 호위는 아무도 없고**, 하단 HUD 영웅 카드를 탭하면 해당 영웅이 **호위 NPC로 소환**된다(다시 탭=거둠). (활성 영웅 교체는 편집 오버레이 제거와 함께 폐기 — 2026-07-09 잔존 배선 `hero_selected`/`Player.rebuild_visual`도 삭제.)
 - 스테이지 10개 — `levels/levels.json`이 단일 진실(레벨 에디터 `tools/design-site/levels.html`로 편집·생성, [레벨 디자인 툴 설계](../260702-level-design-tool/design.md), [레벨 디자인 방법론](../260710-level-design-method/design.md)). 실시간 진행(입력 대기 없음).
 
@@ -99,7 +100,7 @@ created: 2026-06-14
   - **치명타 이후 정지 가드(2026-07-10)**: 성배가 죽으면(hp≤0) `CombatResolver.resolve`는 즉시 루프를 중단한다 — 매 반복 시작 시 성배 생사를 재확인하고, `take_damage()` 직후에도 hp≤0이면 바로 return. 같은 프레임의 다른 적이 사후 SFX/코인/넉백/이중 `died`를 쏘지 못한다(성배 분기·용사 분기 모두 커버). 익사 쪽 대칭 가드: `GameManager._drown_player`도 `Grail.drain` 직후 `_state != PLAYING`이면 첨벙 SFX/파티클/카메라 셰이크/`splash_reset` 전에 return(치명 드레인이 동기적으로 패배 경로를 돌린 뒤 연출이 재생되는 것 방지).
 - **적 ↔ 색칠된 궤적(도트 데미지, 2026-07-13)**: LoL 신지드 독장판식. `CombatResolver.resolve_trail`이 매 프레임, 각 적의 실제 점유 셀(`world_to_cell(position)`)이 `MoveTrail.has_visited`인지 보고, 칠해진 칸 위 적은 `GameConfig.TRAIL_DOT_DPS`(=2.0) 초당 `trail_dot`을 누적한다. 정수 HP 단위로 `take_hit()`이 적용되고(잔여 소수는 계속 누적), 궤적을 벗어나면 `trail_dot`을 0으로 리셋해 **칠해진 구역 위에 있을 때만** 피해를 준다. 처치 시 일반 처치와 동일 플로우(`queue_free`+목록 제거+`_on_enemy_killed` = 코인·사망 FX). 궤적은 마지막 스탬프 0.8s 뒤 소멸하므로 DoT 창은 히어로가 재도색하는 동안만 유지 — 약몹(HP1)은 갓 칠한 칸 하나 통과로도 죽고(0.6s 크로스 ≈ 1.2뎀), 강몹(HP2~3)은 지속 노출(다중 칸·재도색) 필요. `TRAIL_DOT_DPS=0`이면 비활성. 신호/시각은 §3 MoveTrail 참고.
 - **적 ↔ 용사**: 근접 + 적이 기절 상태가 아니면 → 적 HP−1, 용사는 반동 넉백.
-  - HP 0이 된 적은 사망하며 짧은 사망 연출 후 정리된다(+ 코인 1).
+  - HP 0이 된 적은 사망하며 짧은 사망 연출 후 정리된다(+ 코인 1 — 지급은 동기, 라벨은 코인 플라이 도착 시 갱신, §1 코인 획득 연출).
   - 살아남은 적은 **1칸 넉백 + 0.5초 기절**, 용사도 **1칸 넉백**(기절 없음) — 부딪칠 때 살짝 **대칭 상호 넉백**(2026-06-27 튜닝).
   - 넉백 거리는 충돌 순간의 연속 좌표가 아니라 각 액터의 논리 셀 중심 기준으로 계산한다.
   - **넉백 목적지 가드(2026-07-09, 2026-07-10 보강)**: 지상 적은 익사 칸(다리 밖 강물)으로 밀려나지 않는다 — 밀리면 `ground_step`의 물 위 분기로 강(파괴 다리 행 포함)을 걸어 건너게 되므로, 목적지가 익사 칸이면 밀림을 취소하고 기절만 적용. **취소 시 스냅 위치는 in-flight 경로 목적지(`_cell` — 이동 중엔 이미 성배 쪽 다음 칸)가 아니라 몸이 실제 점유 중인 셀(`world_to_cell(position)`)** — 취소 넉백이 적을 성배 쪽으로 순간이동시키는 일이 없다. 온전한 다리 칸으로는 밀리며, 비행 적은 기존대로 물 위로도 밀린다.
@@ -171,9 +172,9 @@ Game/
     Grail.gd             # 연속 전진, HP, 무적, Win/Death 신호 — 비주얼은 성배마차(몸체+캐노피+바퀴+발광 성배)만. 호위 동행은 Grail이 만들지 않고, GameManager가 카드 소환 시 마차에 attach(상시 동행 아님)
     Player.gd            # 4방향 grid hop(키 입력 트리거), 넉백 충돌, 통나무 탑승(ride)/익사 복귀(splash_reset), 익사 중 hop 잠금(set_swimming — 자발 hop 진입만, _hop_voluntary로 강제 이동과 구분), 종료 프리즈(freeze — Run→Idle 정리 + 이동 트윈 kill). 메시=주인공 Healer 01.glb(pivot, yaw 회전으로 4방향 향함 + Idle 루프/hop 시 Run 클립 재생·정지 시 Idle 복귀), 폴백=흰머리 기사 4방향 빌보드 스프라이트(gen/hero/)→영웅 glb
     Enemy.gd             # 연속 직각 그리드 추적(스테이지 속도배수, 지상=LaneConfig.ground_step로 강은 다리 우회 / 박쥐=_flying 물 위 직진+부양), 충돌 판정(1칸 넉백 — 지상 적은 익사 칸으로 안 밀리고, 취소 시 점유 셀로 스냅). 메시=일반몹→스프라이트 4종 랜덤(고블린 `gen/goblin/`은 higgsfield 생성 로우폴리 3D를 게임 카메라 부감(~35°) 각도로 렌더한 빌보드 시트, 2×2 호흡 idle, 진행 x부호로 `flip_h`) / 강한적→Boogeyman glb(스프라이트 폴백은 bat 제외 — 지상 계약 유지), 폴백=프리미티브
-    Hud.gd               # 목업 HUD: 상단(Guardian/HP바/스코어/BEST/코인) + 하단 영웅카드(포트레이트 `assets/portraits/<id>.png`(higgsfield 생성 로우폴리 카드아트)·없으면 역할아이콘 폴백, 탭=호위 NPC 소환/해제(일시정지 중 무시), 카드에 소환/호위 중 표식 → hero_summon_toggled) + 스와이프/드래그. OS 이모지→노드 아이콘(Polygon2D 검/하트/지팡이, 드로운 금화). (편집 패널·hero_selected는 제거됨)
+    Hud.gd               # 목업 HUD: 상단(Guardian/HP바/스코어/BEST/코인) + 하단 영웅카드(포트레이트 `assets/portraits/<id>.png`(higgsfield 생성 로우폴리 카드아트)·없으면 역할아이콘 폴백, 탭=호위 NPC 소환/해제(일시정지 중 무시), 카드에 소환/호위 중 표식 → hero_summon_toggled) + 스와이프/드래그 + 코인 획득 연출(play_coin_burst 베지어 코인 플라이/punch_coin_pill/show_coin_float_text, _fx_layer 최상단). OS 이모지→노드 아이콘(Polygon2D 검/하트/지팡이, 드로운 금화). (편집 패널·hero_selected는 제거됨)
     WindowFit.gd         # autoload: 데스크톱 창을 9:16으로 리사이즈(모바일/헤드리스 비활성)
-    LogicTests.gd        # GridUtil + LaneConfig(강 우회 ground_step 포함) + Log/강 + 적·기사 스프라이트 + 슬라임 glb(로드·텍스처 계약) + 물셰이더/MoveGuide + 로스터/보드해시/HUD카드/결과 오버레이(+일시정지 카드 탭 게이트) + 코어 전투/성배 피해(치명타 콜백 순서·치명 후 루프 중단)/익사 라이브 경로(공중 잠금·착지부터 드레인·캐리어 해제/자력 탈출·swimming 잠금·넉백 물 가드(점유 셀 스냅)·프리즈 정리+트윈 kill) + 세이브 병합 + 레벨 검증자/스폰 물 리젝트 + Spine 확장/스켈레톤 로드 헤드리스 셀프테스트, Tests.tscn으로 실행(전체 PASS 게이트)
+    LogicTests.gd        # GridUtil + LaneConfig(강 우회 ground_step 포함) + Log/강 + 적·기사 스프라이트 + 슬라임 glb(로드·텍스처 계약) + 물셰이더/MoveGuide + 로스터/보드해시/HUD카드/결과 오버레이(+일시정지 카드 탭 게이트) + 코어 전투/성배 피해(치명타 콜백 순서·치명 후 루프 중단)/익사 라이브 경로(공중 잠금·착지부터 드레인·캐리어 해제/자력 탈출·swimming 잠금·넉백 물 가드(점유 셀 스냅)·프리즈 정리+트윈 kill) + 세이브 병합 + 레벨 검증자/스폰 물 리젝트 + Spine 확장/스켈레톤 로드 + 코인 획득 연출(combo_pitch 순수 헬퍼·버스트 수명·라벨 지연/finalize 동기화) 헤드리스 셀프테스트, Tests.tscn으로 실행(전체 PASS 게이트)
 ```
 
 - **autoload 4종**(project.godot 순서): `SaveManager` → `StageState` → `AudioManager` → `WindowFit`. SaveManager를 먼저 둬 AudioManager가 사운드 설정을 읽을 수 있게 한다.

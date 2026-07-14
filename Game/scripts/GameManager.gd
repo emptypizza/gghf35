@@ -14,6 +14,10 @@ var _board: Board
 var _logs: Array[Log] = []
 var _coins: int = 0
 var _best: int = 0
+# Kill-combo state for the coin FX: kills within COIN_FX_COMBO_WINDOW of each other
+# raise the combo (0 = first kill), which raises the chime pitch and coin count.
+var _coin_combo: int = 0
+var _coin_combo_last_ms: int = -1000000
 var _enemy_spawner := EnemySpawner.new()
 var _hud: Hud
 var _camera: Camera3D
@@ -446,16 +450,61 @@ func _spawn_death_fx(pos: Vector3) -> void:
 			fx.queue_free()
 	)
 
-func _award_coin() -> void:
+# Pure static helper (unit-tested): combo -> chime pitch multiplier. Combo 0 = 1.0,
+# then one semitone (2^(1/12)) per step, capped at COIN_FX_PITCH_CAP semitones
+# (7 ≈ 1.5x) — the cashwalk-style "rising jingle" math.
+static func combo_pitch(combo: int) -> float:
+	var semis := minf(float(maxi(combo, 0)) * GameConfig.COIN_FX_PITCH_STEP, GameConfig.COIN_FX_PITCH_CAP)
+	return pow(2.0, semis / 12.0)
+
+# Pure static helper (unit-tested): combo -> visual coin count, ramping from
+# COIN_FX_BURST_BASE by +1 per combo step up to COIN_FX_BURST_MAX.
+static func coin_burst_count(combo: int) -> int:
+	return mini(GameConfig.COIN_FX_BURST_BASE + maxi(combo, 0), GameConfig.COIN_FX_BURST_MAX)
+
+# Coin grant + pickup FX. The LOGICAL grant (_coins / SaveManager) must stay
+# synchronous: on a lethal grail hit the kill callback -> take_damage -> died ->
+# _finalize_run (commit) all run in the same frame, and the last kill's coin must
+# be inside that commit ("combat-lethal-hit-order" selftest pins this). Only the
+# PRESENTATION is async — the label bump is deferred to the first coin's arrival.
+func _award_coin(kill_pos: Vector3) -> void:
 	_coins += 1
-	_hud.set_coins(_coins)
-	AudioManager.sfx("coin", 0.08)  # 약간의 피치 변주로 연타가 단조롭지 않게
-	SaveManager.add_coins(1)        # 누적은 라운드 종료 시 commit()으로 디스크 반영
+	SaveManager.add_coins(1)  # 누적은 라운드 종료 시 commit()으로 디스크 반영
+
+	# Combo bookkeeping (kills close together raise pitch, coin count, and a tiny zoom).
+	var now := Time.get_ticks_msec()
+	if now - _coin_combo_last_ms <= int(GameConfig.COIN_FX_COMBO_WINDOW * 1000.0):
+		_coin_combo += 1
+	else:
+		_coin_combo = 0
+	_coin_combo_last_ms = now
+	if _coin_combo >= GameConfig.COIN_FX_COMBO_ZOOM_MIN:
+		_cam_dir.punch_zoom(GameConfig.COIN_FX_COMBO_ZOOM)  # subtle ramp reward, far below the summon punch
+
+	if is_instance_valid(_hud) and is_instance_valid(_camera):
+		# Unproject ONCE at kill time — the camera moves/shakes every frame, so the
+		# burst lives purely in 2D after this (no per-frame reprojection wobble).
+		var from := _camera.unproject_position(kill_pos + Vector3.UP * 0.5)
+		var pitch := combo_pitch(_coin_combo)
+		_hud.show_coin_float_text(from)
+		_hud.play_coin_burst(from, coin_burst_count(_coin_combo), func() -> void:
+			# First coin landed on the pill: NOW the label ticks up, with punch + chime.
+			# _coins is read live (not captured), so a burst that outlives a restart
+			# resyncs the label to the fresh run's total instead of a stale one.
+			if is_instance_valid(_hud):
+				_hud.set_coins(_coins)
+				_hud.punch_coin_pill()
+			AudioManager.sfx("coin_chime", 0.02, pitch))
+	else:
+		# Fallback (no HUD/camera, e.g. bare selftest actors): old synchronous behavior.
+		if is_instance_valid(_hud):
+			_hud.set_coins(_coins)
+		AudioManager.sfx("coin", 0.08)
 
 func _on_enemy_killed(pos: Vector3) -> void:
 	_spawn_death_fx(pos)
 	_cam_dir.shake(GameConfig.CAMERA_SHAKE_KILL)
-	_award_coin()
+	_award_coin(pos)
 
 func _on_grail_damaged() -> void:
 	AudioManager.sfx("hit")
@@ -617,6 +666,11 @@ func _finalize_run() -> void:
 	if SaveManager.report_score(score):
 		_best = score
 	SaveManager.commit()
+	# Coin-label safety net: the label normally updates on the first coin ARRIVAL,
+	# so a burst still in flight at run end could leave it behind — pin it here so
+	# the result panel and the pill always agree with the committed total.
+	if is_instance_valid(_hud):
+		_hud.set_coins(_coins)
 
 func _freeze_actors() -> void:
 	_grail.freeze()   # clears the invincibility blink so the wagon never freezes invisible
@@ -649,6 +703,8 @@ func _restart() -> void:
 	_state = State.PLAYING
 	_enemy_spawner.reset()
 	_coins = 0
+	_coin_combo = 0
+	_coin_combo_last_ms = -1000000  # fresh run: no combo carry-over across the restart
 	AudioManager.play_bgm("gameplay")
 	_hud.reset_pause()  # 게임오버 창에서 일시정지한 채 "다시"를 눌러도 새 게임이 멈춘 채 시작되지 않게
 	_hud.set_can_pause(true)  # 새 게임: 일시정지 다시 허용(+버튼 표시)
