@@ -60,10 +60,14 @@ const HUD_MARGIN_BOTTOM := 40.0
 const HUD_SAFE_EXTRA := 10.0
 const HUD_SWIPE_MIN := 70.0
 const HUD_DRAG_STEP := 110.0
-# Mobile semi-auto move (default ON): one gesture latches a direction and the hero keeps
-# hopping that way on its own. A swipe re-steers the cruise; a tap starts a forward cruise
-# from rest or brakes a running one. false restores the old one-hop-per-gesture scheme.
-const AUTO_MOVE_ENABLED := true
+# Mobile semi-auto move (runtime flag, default OFF = one hop per gesture). When ON, a
+# directional swipe/drag latches a direction and the hero keeps hopping that way on its
+# own; a further swipe re-steers the cruise. A tap NEVER starts a cruise: while cruising a
+# tap brakes it, and from rest a tap is a single hop (so a stray tap or a brake-tap that
+# races a silent auto-stop can't launch an unbounded march). The in-game HUD toggle button
+# flips this; SaveManager persists the choice and GameManager restores it when the game
+# scene boots.
+static var auto_move_enabled := false
 
 # Move-trail damage-over-time (LoL Singed poison-trail style): an enemy standing on a
 # painted trail cell takes this much HP per second (fractional damage accumulates until a

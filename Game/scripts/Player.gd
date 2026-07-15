@@ -155,14 +155,14 @@ func _process(_delta: float) -> void:
 	elif _auto_dir != Vector2i.ZERO:
 		_auto_step()
 
-# HUD gesture entry point (GameManager forwards hop_requested here). Semi-auto default
-# scheme: only a directional swipe/drag latches (or steers) the cruise; a tap never
-# launches one. A tap brakes a running cruise, or hops a single step from rest — so a
-# stray desktop click (emulate_touch_from_mouse) or a brake-tap that races a silent
-# auto-stop hops once instead of starting an unbounded march.
-# AUTO_MOVE_ENABLED=false restores the old one-hop-per-gesture scheme.
+# HUD gesture entry point (GameManager forwards hop_requested here). Manual default
+# scheme: every gesture is exactly one hop. With the HUD auto-move toggle ON
+# (GameConfig.auto_move_enabled): only a directional swipe/drag latches (or steers) the
+# cruise; a tap never launches one. A tap brakes a running cruise, or hops a single step
+# from rest — so a stray desktop click (emulate_touch_from_mouse) or a brake-tap that
+# races a silent auto-stop hops once instead of starting an unbounded march.
 func apply_gesture(dir: Vector2i, tap: bool) -> void:
-	if not GameConfig.AUTO_MOVE_ENABLED:
+	if not GameConfig.auto_move_enabled:
 		try_hop(dir.x, dir.y)
 		return
 	if tap:

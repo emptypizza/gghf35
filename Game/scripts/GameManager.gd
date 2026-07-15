@@ -48,6 +48,9 @@ func _ready() -> void:
 	randomize()  # 적 스폰 위치 + 일반몹 종류가 매 실행마다 달라지게 시드 초기화
 	_apply_stage_config()
 	_best = SaveManager.get_best()
+	# Restore the persisted input mode BEFORE the HUD builds — the toggle button reads
+	# the flag for its initial label/color.
+	GameConfig.auto_move_enabled = SaveManager.get_auto_move()
 	AudioManager.play_bgm("gameplay")
 	_setup_input()
 	_build_environment()
@@ -62,6 +65,9 @@ func _ready() -> void:
 		if _state != State.PLAYING:
 			return  # ignore taps once the game is over (keyboard hops stop via _freeze_actors)
 		_player.apply_gesture(dir, tap))
+	_hud.auto_move_toggled.connect(func(enabled: bool) -> void:
+		if not enabled and is_instance_valid(_player):
+			_player.stop_auto_move())  # turning the toggle OFF mid-cruise releases the latch
 	_hud.retry_pressed.connect(_restart)
 	_hud.menu_pressed.connect(func() -> void:
 		get_tree().paused = false  # 일시정지 상태가 새 씬으로 새지 않도록(게임오버 창 일시정지 하드락 방지)

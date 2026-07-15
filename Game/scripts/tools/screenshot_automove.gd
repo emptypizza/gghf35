@@ -43,6 +43,11 @@ func _on_post_draw() -> void:
 		_player = _find_player(current_scene)
 	if not _swiped and _frame >= SWIPE_AT:
 		_swiped = true
+		# Force semi-auto move ON for this capture. The runtime default is now MANUAL
+		# (one hop per gesture), and GameManager._ready restored the flag from the save at
+		# boot, so set it here — after boot, before the swipe — or the injected swipe would
+		# only hop once and this cruise-capture tool would silently shoot a stationary hero.
+		GameConfig.auto_move_enabled = true
 		var press := InputEventScreenTouch.new()
 		press.pressed = true
 		press.index = 0

@@ -343,6 +343,26 @@ func _ready() -> void:
 	pg_btn.emit_signal("pressed")
 	AudioManager._muted = pg_prev_mute
 	_check("hud-cards-disabled", pg_cards_disabled and pg_toggles["n"] == 0)
+	# Auto-move toggle button: shipped default is manual (flag false, "OFF" label); each
+	# press flips the runtime flag AND persists it via SaveManager; the toggle emits its
+	# state for the GameManager cruise-release glue. Undo the save writes afterwards.
+	var at_prev_save: bool = SaveManager._data["auto_move"]
+	var at_prev_mute := AudioManager.is_muted()
+	AudioManager._muted = true
+	var at_events: Array = []
+	hud.auto_move_toggled.connect(func(enabled: bool) -> void: at_events.append(enabled))
+	var at_btn := hud.auto_move_button()
+	_check("auto-toggle-default-off", not GameConfig.auto_move_enabled
+		and at_btn != null and at_btn.text == "자동이동 OFF")
+	at_btn.emit_signal("pressed")
+	_check("auto-toggle-on", GameConfig.auto_move_enabled and SaveManager.get_auto_move()
+		and at_btn.text == "자동이동 ON" and at_events == [true])
+	at_btn.emit_signal("pressed")
+	_check("auto-toggle-off", not GameConfig.auto_move_enabled and not SaveManager.get_auto_move()
+		and at_btn.text == "자동이동 OFF" and at_events == [true, false])
+	SaveManager._data["auto_move"] = at_prev_save
+	SaveManager.commit()
+	AudioManager._muted = at_prev_mute
 	hud.free()
 
 	# Refactor helpers: central config, gesture resolver, enemy spawn fallback, water helper.
@@ -434,23 +454,30 @@ func _ready() -> void:
 	fmp.knockback(Vector3(1, 0, 0))
 	_check("auto-move-knockback-clears", not fmp.is_auto_moving())
 	fmp.free()
-	# Gesture glue (Player.apply_gesture — the hop_requested handler): a tap from rest
-	# hops ONCE and never cruises; a swipe starts/steers the cruise; a tap while cruising
-	# brakes it.
+	# Gesture glue (Player.apply_gesture — the hop_requested handler). The runtime flag
+	# ships OFF (manual): every gesture is exactly one hop, nothing latches. With the
+	# toggle ON: a tap from rest hops ONCE and never cruises; a swipe starts/steers the
+	# cruise; a tap while cruising brakes it.
+	_check("auto-move-default-manual", not GameConfig.auto_move_enabled)
 	var agp := Player.new()
 	add_child(agp)
 	agp.cx = 9
 	agp.cz = 0
 	agp.position = GridUtil.cell_to_world(9, 0, 0.0)
+	agp.apply_gesture(Vector2i(0, 1), false)  # manual mode: a swipe = one hop, no latch
+	_check("gesture-glue-manual-swipe-hops-once", agp.cz == 1 and not agp.is_auto_moving())
+	agp._hopping = false
+	GameConfig.auto_move_enabled = true
 	agp.apply_gesture(Vector2i(0, 1), true)  # tap from rest = single hop, no cruise
-	_check("gesture-glue-tap-hops-once", agp.cz == 1 and not agp.is_auto_moving())
+	_check("gesture-glue-tap-hops-once", agp.cz == 2 and not agp.is_auto_moving())
 	agp._hopping = false
 	agp.apply_gesture(Vector2i(0, 1), false)  # swipe = start cruise (hops immediately)
-	_check("gesture-glue-swipe-starts", agp.cz == 2 and agp.is_auto_moving())
+	_check("gesture-glue-swipe-starts", agp.cz == 3 and agp.is_auto_moving())
 	agp.apply_gesture(Vector2i(1, 0), false)  # swipe again = steer (in-flight hop untouched)
 	_check("gesture-glue-swipe-steers", agp._auto_dir == Vector2i(1, 0))
 	agp.apply_gesture(Vector2i(0, 1), true)  # tap while cruising = brake
 	_check("gesture-glue-tap-brakes", not agp.is_auto_moving())
+	GameConfig.auto_move_enabled = false  # restore the shipped default for later checks
 	agp.free()
 	# Water-edge look-ahead: a continuation hop stops at the river bank (drown cell)
 	# instead of auto-marching in; the deliberate first swipe-hop is unaffected.
@@ -967,13 +994,16 @@ func _ready() -> void:
 	cb_hud.free()
 	AudioManager._muted = cb_prev_mute
 
-	# E2E semi-auto move: boot the REAL game scene (Main.tscn) inside the test tree,
-	# inject ONE forward SWIPE through the OS input pipeline, and assert the hero cruises
-	# 3+ rows forward on its own (one directional gesture = continuous movement, the
-	# mobile default). A swipe — not a tap — because a tap no longer starts a cruise.
+	# E2E move modes: boot the REAL game scene (Main.tscn) inside the test tree and drive
+	# it through the OS input pipeline. The shipped default is MANUAL: one forward swipe
+	# = exactly one hop, nothing latches. Then flip the real HUD auto-move toggle button:
+	# the same swipe now latches a cruise (3+ rows on its own), and pressing the toggle
+	# again MID-CRUISE releases the latch (GameManager glue).
 	# Async section — keep it last so every synchronous check above runs first.
 	var e2e_prev_mute := AudioManager.is_muted()
 	AudioManager._muted = true
+	var e2e_auto_prev: bool = SaveManager._data["auto_move"]
+	SaveManager._data["auto_move"] = false  # boot in the shipped default, whatever the local save says
 	var e2e_main: Node = (load("res://Main.tscn") as PackedScene).instantiate()
 	add_child(e2e_main)
 	await get_tree().process_frame  # let GameManager._ready build the board/actors
@@ -986,29 +1016,66 @@ func _ready() -> void:
 			break
 		e2e_stack.append_array(e2e_n.get_children())
 	var e2e_found := e2e_player != null
+	_check("auto-move-e2e-boots-manual", e2e_found and not GameConfig.auto_move_enabled)
+	# Manual phase: one swipe, then a window long enough for any (wrong) cruise chain to
+	# show up — the hero must advance exactly one row and hold no latch.
 	var e2e_start := e2e_player.cz if e2e_found else 0
 	if e2e_found:
-		var e2e_press := InputEventScreenTouch.new()
-		e2e_press.pressed = true
-		e2e_press.index = 0
-		e2e_press.position = Vector2(540, 1400)  # mid-screen: below the top bar, above the hero cards
-		Input.parse_input_event(e2e_press)
-		var e2e_drag := InputEventScreenDrag.new()
-		e2e_drag.index = 0
-		e2e_drag.position = Vector2(540, 1200)  # 200px upward (screen -y) = forward swipe, non-tap
-		Input.parse_input_event(e2e_drag)
-		var e2e_rel := InputEventScreenTouch.new()
-		e2e_rel.pressed = false
-		e2e_rel.index = 0
-		e2e_rel.position = Vector2(540, 1200)
-		Input.parse_input_event(e2e_rel)
-	var e2e_max := e2e_start
+		_e2e_swipe_forward()
 	var e2e_t := 0.0
+	while e2e_found and e2e_t < 0.8:
+		await get_tree().process_frame
+		e2e_t += get_process_delta_time()
+	_check("manual-e2e-swipe-hops-once",
+		e2e_found and e2e_player.cz == e2e_start + 1 and not e2e_player.is_auto_moving())
+	# Auto phase: press the real toggle button (flag + save + signal wiring), swipe once,
+	# and expect a 3+ row cruise. Break as soon as the cruise is proven AND still latched
+	# so the OFF-press below always lands mid-cruise (the water-edge brake at row 6 would
+	# otherwise drop the latch on its own).
+	var e2e_hud: Hud = e2e_main._hud
+	if e2e_found:
+		e2e_hud.auto_move_button().emit_signal("pressed")
+	_check("auto-toggle-e2e-enables",
+		e2e_found and GameConfig.auto_move_enabled and SaveManager.get_auto_move())
+	var e2e_c_start := e2e_player.cz if e2e_found else 0
+	var e2e_max := e2e_c_start
+	if e2e_found:
+		_e2e_swipe_forward()
+	e2e_t = 0.0
 	while e2e_found and e2e_t < 1.3:  # generous cruise window (a hop is 0.12s + chain)
 		await get_tree().process_frame
 		e2e_t += get_process_delta_time()
 		e2e_max = maxi(e2e_max, e2e_player.cz)
-	_check("auto-move-e2e-swipe-cruise", e2e_found and e2e_max - e2e_start >= 3)
+		if e2e_max - e2e_c_start >= 3 and e2e_player.is_auto_moving():
+			break
+	_check("auto-move-e2e-swipe-cruise", e2e_found and e2e_max - e2e_c_start >= 3)
+	# Toggle OFF mid-cruise: the button press must release the running latch at once.
+	var e2e_off_ok := false
+	if e2e_found and e2e_player.is_auto_moving():
+		e2e_hud.auto_move_button().emit_signal("pressed")
+		e2e_off_ok = not e2e_player.is_auto_moving() and not GameConfig.auto_move_enabled
+	_check("auto-toggle-e2e-off-brakes", e2e_off_ok)
+	GameConfig.auto_move_enabled = false  # hard-restore the shipped default (OFF press above may have been skipped)
+
+	# Mutation guard for GameManager._ready's restore line
+	# (GameConfig.auto_move_enabled = SaveManager.get_auto_move()): the boot above ran
+	# with the saved flag FALSE, so a false->false copy can't catch a deleted restore
+	# line. Boot a SECOND scene with the SAVED flag TRUE and the runtime flag forced
+	# FALSE first — only the restore line can flip it on, and the HUD toggle must render
+	# its ON label from that restored value. Freed right away so only one game lives at a
+	# time (BGM stays muted through this whole async tail).
+	GameConfig.auto_move_enabled = false
+	SaveManager._data["auto_move"] = true
+	var e2e_saved: Node = (load("res://Main.tscn") as PackedScene).instantiate()
+	add_child(e2e_saved)
+	await get_tree().process_frame  # GameManager._ready runs the restore line
+	var e2e_saved_hud: Hud = e2e_saved._hud
+	_check("auto-move-e2e-restores-saved-on",
+		GameConfig.auto_move_enabled
+		and e2e_saved_hud.auto_move_button().text == "자동이동 ON")
+	e2e_saved.free()
+	GameConfig.auto_move_enabled = false        # shipped default for anything after
+	SaveManager._data["auto_move"] = false       # coin-label block below expects a clean save baseline
 
 	# Deferred coin label: on a kill the label stays put (only the logical _coins
 	# advances), then updates when the first coin ARRIVES at the pill; _finalize_run
@@ -1030,10 +1097,11 @@ func _ready() -> void:
 	lc_gm._on_enemy_killed(Vector3(9.0, 0.0, 9.0))  # second burst still in flight...
 	lc_gm._finalize_run()                            # ...finalize must pin the label anyway
 	_check("coin-label-finalize-syncs", lc_hud._coin_label.text == str(lc_gm._coins))
-	# Undo the two test coins and any best-score bump so repeated selftest runs
-	# don't inflate the on-disk save (finalize committed it above).
+	# Undo the two test coins, any best-score bump, and the toggle presses' auto_move
+	# writes so repeated selftest runs don't pollute the on-disk save.
 	SaveManager.add_coins(lc_coins_before - SaveManager.get_total_coins())
 	SaveManager._data["best_score"] = lc_best_before
+	SaveManager._data["auto_move"] = e2e_auto_prev
 	SaveManager.commit()
 
 	e2e_main.free()  # synchronous free: nothing of the game outlives the selftest summary
@@ -1047,6 +1115,25 @@ func _ready() -> void:
 
 	print("[selftest] ALL PASS" if _fail == 0 else "[selftest] %d FAIL" % _fail)
 	get_tree().quit(0 if _fail == 0 else 1)
+
+# Inject one forward swipe (press → 200px upward drag → release) through the OS input
+# pipeline, mid-screen: below the top bar, above the hero cards. Upward (screen -y)
+# resolves to the forward direction and is a non-tap gesture.
+func _e2e_swipe_forward() -> void:
+	var press := InputEventScreenTouch.new()
+	press.pressed = true
+	press.index = 0
+	press.position = Vector2(540, 1400)
+	Input.parse_input_event(press)
+	var drag := InputEventScreenDrag.new()
+	drag.index = 0
+	drag.position = Vector2(540, 1200)
+	Input.parse_input_event(drag)
+	var rel := InputEventScreenTouch.new()
+	rel.pressed = false
+	rel.index = 0
+	rel.position = Vector2(540, 1200)
+	Input.parse_input_event(rel)
 
 func _first_mesh_instance(node: Node) -> MeshInstance3D:
 	if node is MeshInstance3D:

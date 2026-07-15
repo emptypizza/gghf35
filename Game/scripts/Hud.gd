@@ -11,6 +11,7 @@ signal hop_requested(dir: Vector2i, tap: bool)
 signal retry_pressed
 signal menu_pressed
 signal hero_summon_toggled(index: int)
+signal auto_move_toggled(enabled: bool)
 
 var _hp_bar: ProgressBar
 var _score_label: Label
@@ -21,6 +22,7 @@ var _fx_layer: Node2D          # coin-fly FX container — last child so FX draw
 var _pill_punch_tween: Tween
 var _pill_flash_tween: Tween
 var _pause_btn: Button
+var _auto_btn: Button          # semi-auto move toggle (below the pause button)
 var _gesture := HudGestureInput.new()
 var _paused := false
 var _summoned: Dictionary = {}
@@ -157,6 +159,23 @@ func _build_top_bar() -> void:
 	_pause_btn.pressed.connect(_toggle_pause)
 	add_child(_pause_btn)
 
+	# Semi-auto move toggle (state-colored pill under the pause/coin row). A real Button
+	# consumes its touch through the GUI layer BEFORE _unhandled_input runs, so a tap
+	# here can never leak into the board swipe gesture (same guarantee as the pause
+	# button). 68px tall on the 1080-wide design canvas — comfortably above the ~48px
+	# touch-target minimum on phones.
+	_auto_btn = Button.new()
+	_auto_btn.focus_mode = Control.FOCUS_NONE
+	_auto_btn.add_theme_font_size_override("font_size", 30)
+	_auto_btn.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_auto_btn.offset_left = pause_right - 250.0
+	_auto_btn.offset_right = pause_right
+	_auto_btn.offset_top = top_margin + 96.0
+	_auto_btn.offset_bottom = top_margin + 164.0
+	_auto_btn.pressed.connect(_on_auto_move_pressed)
+	add_child(_auto_btn)
+	_apply_auto_move_style()
+
 var _can_pause := true  # 게임오버(승/패) 후엔 false → 일시정지 불가(소프트락 근본 차단)
 
 func _toggle_pause() -> void:
@@ -177,10 +196,46 @@ func reset_pause() -> void:
 		_pause_btn.text = "II"
 
 # 게임 상태에 따라 일시정지 허용/차단. 차단 시 버튼도 숨겨 레터박스 밑에서 클릭되지 않게 한다.
+# The auto-move toggle rides the same visibility gate: during the win/lose cinematic
+# (set_can_pause(false), a ~1s window before the result overlay) it must not stay tappable
+# under the letterbox — a tap there would play the button SFX over the jingle and persist a
+# flag flip to disk. Restart calls set_can_pause(true), so the button comes back for free.
 func set_can_pause(v: bool) -> void:
 	_can_pause = v
 	if _pause_btn != null:
 		_pause_btn.visible = v
+	if _auto_btn != null:
+		_auto_btn.visible = v
+
+# Flip the semi-auto move mode: update the runtime flag, persist the choice, restyle,
+# and notify GameManager (which releases a running cruise when the toggle turns OFF).
+# Allowed while paused — it is a settings change, like the pause button itself.
+func _on_auto_move_pressed() -> void:
+	AudioManager.sfx("button")
+	var enabled := not GameConfig.auto_move_enabled
+	GameConfig.auto_move_enabled = enabled
+	SaveManager.set_auto_move(enabled)
+	_apply_auto_move_style()
+	auto_move_toggled.emit(enabled)
+
+# Toggle visuals: Korean state label + state color (ON = green like the retry CTA,
+# OFF = neutral slate) so the current mode reads at a glance.
+func _apply_auto_move_style() -> void:
+	if _auto_btn == null:
+		return
+	var on := GameConfig.auto_move_enabled
+	_auto_btn.text = "자동이동 ON" if on else "자동이동 OFF"
+	var bg := Color(0.28, 0.62, 0.34) if on else Color(0.22, 0.26, 0.36)
+	var border := Color(1, 1, 1, 0.35) if on else Color(1, 1, 1, 0.14)
+	_auto_btn.add_theme_color_override("font_color", Color(0.98, 0.99, 0.95) if on else Color(0.76, 0.80, 0.86))
+	_auto_btn.add_theme_stylebox_override("normal", _panel_style(bg, 16, border, 2))
+	_auto_btn.add_theme_stylebox_override("hover", _panel_style(bg.lightened(0.08), 16, border, 2))
+	_auto_btn.add_theme_stylebox_override("pressed", _panel_style(bg.darkened(0.12), 16, border, 2))
+	_auto_btn.add_theme_stylebox_override("focus", _panel_style(bg, 16, border, 2))
+
+# Auto-move toggle accessor (headless selftest presses it to drive the real wiring).
+func auto_move_button() -> Button:
+	return _auto_btn
 
 func _unhandled_input(event: InputEvent) -> void:
 	_gesture.handle_event(event, _paused)

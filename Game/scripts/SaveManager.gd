@@ -21,6 +21,7 @@ var _data := {
 	"hero_levels": {"ravi": 1, "sohee": 1, "aron": 1},
 	"unlocked_stage": 0,   # 해금된 최고 스테이지 인덱스(0 = 첫 판만)
 	"audio": {"muted": false, "bgm_db": -6.0, "sfx_db": -2.0},
+	"auto_move": false,    # HUD 토글로 켜는 반자동 이동(기본 수동 = 1제스처 1hop)
 }
 
 func _ready() -> void:
@@ -155,6 +156,16 @@ func mark_stage_cleared(index: int) -> void:
 	if next > int(_data["unlocked_stage"]):
 		_data["unlocked_stage"] = next
 		save()
+
+# ── 이동 설정 ──────────────────────────────────────────────────
+# Semi-auto move toggle (HUD button). Persisted so the choice survives restarts;
+# GameManager copies it into GameConfig.auto_move_enabled when the game scene boots.
+func get_auto_move() -> bool:
+	return bool(_data["auto_move"])
+
+func set_auto_move(enabled: bool) -> void:
+	_data["auto_move"] = enabled
+	save()
 
 # ── 사운드 설정 ────────────────────────────────────────────────
 func get_audio_settings() -> Dictionary:
