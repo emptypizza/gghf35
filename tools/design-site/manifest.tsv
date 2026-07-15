@@ -6,6 +6,7 @@ wiki-backlog	요약	백로그 사분면 요약	wiki/Backlog.md
 design	설계	게임 설계서 (단일 진실)	Game/docs/features/260614-grail-escort-prototype/design.md
 plan	설계	프로토타입 구현 계획	Game/docs/features/260614-grail-escort-prototype/plan.md
 leveltool	설계	레벨 디자인 툴 (JSON+에디터)	Game/docs/features/260702-level-design-tool/design.md
+ingame-level-editor	설계	인게임 레벨 에디터 업데이트	Game/docs/features/260714-ingame-level-editor-update/design.md
 leveltool-improve	설계	레벨 툴 개선안 (07-03)	Game/docs/features/260703-level-tool-improvements/plan.md
 level-design-v1	설계	레벨 디자인 v1 (07-04)	Game/docs/features/260704-level-design-v1/plan.md
 mockup	마일스톤	길건너용사들 목업 기획	Game/docs/features/260627-gilgeonneo-yongsadeul-mockup/plan.md

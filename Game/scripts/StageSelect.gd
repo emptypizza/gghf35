@@ -36,13 +36,23 @@ func _ready() -> void:
 	# Center-bottom anchors: a fixed 400px-wide button stays horizontally centered
 	# on any canvas width (aspect="expand" can make the canvas wider than 1080).
 	back.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	back.offset_left = -200
-	back.offset_right = 200
+	back.offset_left = -430
+	back.offset_right = -30
 	back.offset_top = -180
 	back.offset_bottom = -80
 	back.pressed.connect(func() -> void:
 		AudioManager.sfx("button")
 		get_tree().change_scene_to_file("res://Title.tscn"))
+
+	var editor := MenuUI.button(self, "레벨 에디터", 44, MenuUI.AMBER)
+	editor.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	editor.offset_left = 30
+	editor.offset_right = 430
+	editor.offset_top = -180
+	editor.offset_bottom = -80
+	editor.pressed.connect(func() -> void:
+		AudioManager.sfx("button")
+		get_tree().change_scene_to_file("res://LevelEditor.tscn"))
 
 func _make_stage_card(index: int, unlocked: bool, col: int, y: float, card_h: float) -> void:
 	# 2열 그리드 카드: 디자인 폭 1080 기준 좌우 여백 60, 열 간격 40 → 카드 폭 460.

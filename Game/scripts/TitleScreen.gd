@@ -39,11 +39,22 @@ func _ready() -> void:
 	start.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	start.offset_left = -300
 	start.offset_right = 300
-	start.offset_top = 120
-	start.offset_bottom = 260
+	start.offset_top = 80
+	start.offset_bottom = 220
 	start.pressed.connect(func() -> void:
 		AudioManager.sfx("button")
 		get_tree().change_scene_to_file("res://StageSelect.tscn"))
+
+	# 인게임 레벨 에디터 — levels.json 수치/파괴다리 편집, 저장, 플레이테스트.
+	var editor := MenuUI.button(self, "LEVEL EDITOR", 44, MenuUI.AMBER)
+	editor.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	editor.offset_left = -260
+	editor.offset_right = 260
+	editor.offset_top = 250
+	editor.offset_bottom = 350
+	editor.pressed.connect(func() -> void:
+		AudioManager.sfx("button")
+		get_tree().change_scene_to_file("res://LevelEditor.tscn"))
 
 	# 사운드 토글(우상단).
 	_sound_btn = MenuUI.button(self, _sound_glyph(), 34, MenuUI.BLUE)

@@ -153,6 +153,26 @@ func _ready() -> void:
 		lv_extra.get("boss_id") == "wolf_b"
 		and typeof(lv_extra["max_enemies"]) == TYPE_INT
 		and is_equal_approx(float(lv_extra["spawn_interval"]), 2.0))
+	# 인게임 레벨 에디터용 런타임 교체 API: 저장 없이 현재 세션 데이터만 바꿔 플레이테스트할 수 있고,
+	# 불량 배열은 거부한다. 테스트 뒤 원본 levels를 복원해 이후 테스트 상태를 오염시키지 않는다.
+	var stage_before := StageState.current
+	var levels_before: Array = StageState.editable_data()["levels"].duplicate(true)
+	var levels_preview: Array = levels_before.duplicate(true)
+	levels_preview[1]["name"] = "테스트 프리뷰"
+	var replace_err := StageState.replace_levels(levels_preview, false)
+	_check("levels-runtime-replace", replace_err == "" and StageState.stage_name(1) == "테스트 프리뷰")
+	_check("levels-runtime-rejects-invalid", StageState.replace_levels([{"name": ""}], false) != "")
+	StageState.replace_levels(levels_before, false)
+	StageState.current = stage_before
+	# 인게임 레벨 에디터 씬은 헤드리스에서도 생성되어 목록/폼/미리보기를 빌드해야 한다.
+	var le_scene := load("res://LevelEditor.tscn") as PackedScene
+	var le_ok := le_scene != null
+	if le_scene != null:
+		var le := le_scene.instantiate()
+		add_child(le)
+		le_ok = le.has_method("level_count") and le.call("level_count") == StageState.count()
+		le.free()
+	_check("leveleditor-scene-builds", le_ok)
 
 	# 절차 복셀 고블린 glb가 존재하고 CharacterMesh.build가 pivot을 돌려주는지
 	var gob := CharacterMesh.build("res://scripts/glbs/goblin.glb", 1.15)

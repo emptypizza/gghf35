@@ -51,7 +51,7 @@ created: 2026-06-14
 - **스코어** = 마차가 전진한 행 수, **BEST** 세션 최고, **코인** = 적 처치 누적.
   - **코인 획득 연출(2026-07-14)**: 처치 지점(처치 순간 1회 unproject)에서 코인들이 팝 → 우상단 pill로 베지어 아크 비행(캐시워크식). 논리 지급(`_coins`/`SaveManager`)은 처치 즉시 **동기**(치명타 커밋 순서 유지), **HUD 라벨 갱신만 첫 코인 도착 콜백으로 지연** — 그 순간 pill 펀치 + `coin_chime`. 2.0s 내 연속 처치는 차임 피치 반음씩 상승(+7반음 캡, `GameManager.combo_pitch`) + 코인 4→7개 + 콤보 3부터 약한 punch_zoom. 런 종료(`_finalize_run`)/재시작은 라벨 강제 동기화. 상세: [골드 획득 연출 설계](../260714-gold-pickup-fx/design.md).
 - 영웅 로스터: **라비 / 소희 / 아론**. **게임 시작 시 마차 주변 호위는 아무도 없고**, 하단 HUD 영웅 카드를 탭하면 해당 영웅이 **호위 NPC로 소환**된다(다시 탭=거둠). (활성 영웅 교체는 편집 오버레이 제거와 함께 폐기 — 2026-07-09 잔존 배선 `hero_selected`/`Player.rebuild_visual`도 삭제.)
-- 스테이지 10개 — `levels/levels.json`이 단일 진실(레벨 에디터 `tools/design-site/levels.html`로 편집·생성, [레벨 디자인 툴 설계](../260702-level-design-tool/design.md), [레벨 디자인 방법론](../260710-level-design-method/design.md)). 실시간 진행(입력 대기 없음).
+- 스테이지 10개 — `levels/levels.json`이 단일 진실(브라우저 레벨 에디터 `tools/design-site/levels.html` + 인게임 레벨 에디터 `LevelEditor.tscn`로 편집·생성, [레벨 디자인 툴 설계](../260702-level-design-tool/design.md), [인게임 레벨 에디터 업데이트](../260714-ingame-level-editor-update/design.md), [레벨 디자인 방법론](../260710-level-design-method/design.md)). 실시간 진행(입력 대기 없음).
 
 ## 2. 그리드 / 좌표
 
@@ -148,6 +148,7 @@ Game/
   project.godot
   Title.tscn             # 루트 CanvasLayer + TitleScreen 코드-빌드 UI
   StageSelect.tscn       # 루트 CanvasLayer + StageSelect 코드-빌드 UI
+  LevelEditor.tscn       # 루트 CanvasLayer + 인게임 레벨 에디터(레벨 목록/폼/보드 미리보기/저장/플레이테스트)
   Main.tscn              # 루트 Node3D + 카메라/조명/보드/UI 조립
   audio/                 # (신규) 게임 사운드 WAV (BGM 2 + SFX 14). AudioManager가 res://audio/로 참조
   levels/levels.json     # (신규) 레벨 1~10 정의(이름·스폰 난이도·broken_bridges). 레벨 에디터로 편집, export는 include_filter="*.json"으로 동봉
@@ -155,11 +156,13 @@ Game/
   assets/onigirl/        # (신규) ONIGIRL00 반입 어셋 라이브러리 — Spine 4.2.43 캐릭터 12종(적 11+플레이어)+UI 일러스트+WAV. spskel/spatlas/spjson 규약·라이선스 주의는 assets/onigirl/README.md
   scripts/
     SaveManager.gd       # (신규) autoload: user://save.json 영속화(BEST·누적코인·영웅레벨·활성영웅·해금스테이지·사운드설정)
-    StageState.gd        # (신규) autoload: 선택 스테이지 + 난이도(스폰간격/동시적수/강적비율/적속도/파괴다리). res://levels/levels.json 로드·검증(int 정규화), 스키마 불량 시 FALLBACK_STAGES(3레벨)로 통째 폴백. 보드 밴드는 고정이나 스테이지별 broken_bridges로 다리 파괴 레이아웃이 변동
+    StageState.gd        # (신규) autoload: 선택 스테이지 + 난이도(스폰간격/동시적수/강적비율/적속도/파괴다리). res://levels/levels.json 로드·검증(int 정규화), 플레이어 빌드에서는 인게임 에디터 저장본 user://levels_custom.json 유효 시 우선 사용(헤드리스 테스트는 사용자 저장본 무시), 스키마 불량 시 FALLBACK_STAGES(3레벨)로 통째 폴백. 보드 밴드는 고정이나 스테이지별 broken_bridges로 다리 파괴 레이아웃이 변동
     AudioManager.gd      # (신규) autoload: BGM 1채널(루프) + SFX 폴리포니 풀. 논리 이벤트명→파일. 헤드리스에서 안전(no-op)
     MenuUI.gd            # (신규) Title/StageSelect 공용 스타일 헬퍼(라운드 패널/아웃라인 텍스트/그라데이션 배경)
     TitleScreen.gd       # 타이틀(게임명 + START → StageSelect + 사운드 토글). 로비 BGM, MenuUI 톤
     StageSelect.gd       # 스테이지 카드 N장 2열 그리드(행 높이는 레벨 수에 적응, SaveManager 해금 상태로 잠금/해제) → StageState.select() 후 Main.tscn
+    LevelEditor.gd       # 인게임 레벨 에디터. StageState.editable_data/replace_levels 기반으로 levels 스키마 6키를 편집, Undo/Redo, 레벨1 핀 가드, 저장(user://levels_custom.json), 선택 레벨 플레이테스트, JSON 클립보드 복사
+    LevelBoardPreview.gd # LevelEditor용 19×30 보드 미리보기(강/길/잔디/다리/파괴다리/출발/포탈)
     GameManager.gd       # 상태(Playing/Win/Lose), 스테이지 난이도 적용, 적/통나무 스폰, 물 판정, HP/스코어/코인, 호위 NPC 소환/해제(_toggle_escort/_summon_escort/_dismiss_escort), 활성 영웅 교체(편집), 사운드·세이브 훅, 재시작
     GridUtil.gd          # 그리드↔월드 변환, 경계
     LaneConfig.gd        # (신규) 레인 타입(잔디/강/길) 결정론 배치, 다리/익사/통나무 파라미터, 지상 적 강 우회 경로(river_between/ground_step)

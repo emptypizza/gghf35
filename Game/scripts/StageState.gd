@@ -2,13 +2,14 @@ extends Node
 
 # 선택된 스테이지(레벨)와 난이도 파라미터를 보관하는 autoload.
 # 레벨 데이터의 단일 진실은 res://levels/levels.json — 기획 사이트의 레벨 에디터
-# (tools/design-site/levels.html)로 편집·생성한다. StageSelect가 current를 정하고
-# Main으로 전환 → GameManager가 config()를 읽어 적용한다.
+# (tools/design-site/levels.html)와 인게임 레벨 에디터(LevelEditor.tscn)로 편집·생성한다.
+# StageSelect가 current를 정하고 Main으로 전환 → GameManager가 config()를 읽어 적용한다.
 # JSON이 없거나 스키마가 깨지면 FALLBACK_STAGES(이전 하드코딩 3레벨)로 통째로 폴백해
 # 셀프테스트/헤드리스 결정론과 하위 호환을 보장한다. 보드 레이아웃(LaneConfig)은
 # 결정론 유지 — 레벨이 바꾸는 건 적 스폰 파라미터 + 파괴 다리(broken_bridges)뿐.
 
 const LEVELS_PATH := "res://levels/levels.json"
+const CUSTOM_LEVELS_PATH := "user://levels_custom.json"
 
 # JSON 로드 실패 시의 폴백. 레벨 튜닝은 levels.json에서 한다(여긴 안전망일 뿐).
 const FALLBACK_STAGES := [
@@ -37,35 +38,62 @@ const FALLBACK_STAGES := [
 ]
 
 var current := 0
-var _levels: Array = []  # levels.json 로드 결과(검증·정규화 완료). 비면 폴백 사용.
+var _levels: Array = []  # levels.json 또는 인게임 에디터 커스텀 로드 결과(검증·정규화 완료). 비면 폴백 사용.
+var _custom_active := false
+var _source_path := ""
 
 func _ready() -> void:
+	reload_levels()
+
+func reload_levels() -> void:
 	_levels = _load_levels()
+	current = clampi(current, 0, count() - 1)
 
 # levels.json을 파싱·검증한다. 스키마가 조금이라도 불량이면 [] 반환 → 전체 폴백
 # (일부만 적용된 어중간한 레벨 목록을 만들지 않는다).
 func _load_levels() -> Array:
-	if not FileAccess.file_exists(LEVELS_PATH):
+	_custom_active = false
+	_source_path = "fallback"
+	# 인게임 에디터 저장본은 플레이어 빌드에서만 자동 채택한다. 헤드리스 셀프테스트는
+	# 사용자 user:// 상태에 오염되지 않아야 하므로 res:// 정본만 본다.
+	if DisplayServer.get_name() != "headless" and FileAccess.file_exists(CUSTOM_LEVELS_PATH):
+		var custom := _load_levels_from_path(CUSTOM_LEVELS_PATH)
+		if not custom.is_empty():
+			_custom_active = true
+			_source_path = CUSTOM_LEVELS_PATH
+			return custom
+	var builtin := _load_levels_from_path(LEVELS_PATH)
+	if not builtin.is_empty():
+		_source_path = LEVELS_PATH
+	return builtin
+
+func _load_levels_from_path(path: String) -> Array:
+	if not FileAccess.file_exists(path):
 		return []
-	var f := FileAccess.open(LEVELS_PATH, FileAccess.READ)
+	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return []
 	var parsed = JSON.parse_string(f.get_as_text())
 	f.close()
+	var result := parse_levels_document(parsed)
+	return result["levels"] if String(result["error"]).is_empty() else []
+
+static func parse_levels_document(parsed: Variant) -> Dictionary:
 	if typeof(parsed) != TYPE_DICTIONARY:
-		return []
-	var raw = parsed.get("levels")
+		return {"levels": [], "error": "루트가 객체(Dictionary)가 아닙니다"}
+	return parse_levels_array(parsed.get("levels"))
+
+static func parse_levels_array(raw: Variant) -> Dictionary:
 	if typeof(raw) != TYPE_ARRAY or raw.is_empty():
-		return []
+		return {"levels": [], "error": "levels 배열이 비어 있습니다"}
 	var out := []
-	for l in raw:
-		# 계약 검증은 단일 검증자 validate_level로. 이전엔 구조 불량(비-dict/빈 이름)만
-		# 폴백했지만, 검증 단일화로 범위 위반(스폰 간격 0 이하, 잔디 행 다리 등)도
-		# 전체 폴백을 트리거한다 — 의도된 런타임 동작 확장(all-or-nothing 유지).
-		if validate_level(l) != "":
-			return []
+	for i in range(raw.size()):
+		var l = raw[i]
+		var err := validate_level(l)
+		if err != "":
+			return {"levels": [], "error": "레벨 %d: %s" % [i + 1, err]}
 		out.append(normalized_level(l))
-	return out
+	return {"levels": out, "error": ""}
 
 # 숫자 필드 읽기: 키 없음 → 게임 디폴트(유효), 숫자 아님 → null(계약 위반 표시).
 static func _num_field(l: Dictionary, key: String, def: float) -> Variant:
@@ -121,6 +149,7 @@ static func normalized_level(l: Dictionary) -> Dictionary:
 	var bridges: Array = []
 	for b in l.get("broken_bridges", []):
 		bridges.append(int(b))
+	bridges.sort()
 	lv["broken_bridges"] = bridges
 	for k in l.keys():
 		if not lv.has(k):
@@ -130,6 +159,53 @@ static func normalized_level(l: Dictionary) -> Dictionary:
 # 현재 유효한 레벨 목록(JSON 성공 시 그것, 아니면 폴백). 테스트/디버그에서도 쓴다.
 func stages() -> Array:
 	return _levels if not _levels.is_empty() else FALLBACK_STAGES
+
+func editable_data() -> Dictionary:
+	return {"version": 1, "levels": stages().duplicate(true)}
+
+func replace_levels(raw_levels: Array, persist: bool = false) -> String:
+	var result := parse_levels_array(raw_levels)
+	var err := String(result["error"])
+	if err != "":
+		return err
+	_levels = (result["levels"] as Array).duplicate(true)
+	current = clampi(current, 0, count() - 1)
+	if persist:
+		var save_err := _write_custom_levels(_levels)
+		if save_err != "":
+			return save_err
+		_custom_active = true
+		_source_path = CUSTOM_LEVELS_PATH
+	else:
+		_custom_active = false
+		_source_path = "runtime://level-editor-preview"
+	return ""
+
+func _write_custom_levels(levels: Array) -> String:
+	var f := FileAccess.open(CUSTOM_LEVELS_PATH, FileAccess.WRITE)
+	if f == null:
+		return "커스텀 레벨 저장 파일을 열 수 없습니다: %s" % CUSTOM_LEVELS_PATH
+	f.store_string(JSON.stringify({"version": 1, "levels": levels}, "  ") + "\n")
+	f.close()
+	return ""
+
+func clear_custom_levels() -> void:
+	var da := DirAccess.open("user://")
+	if da != null and da.file_exists("levels_custom.json"):
+		da.remove("levels_custom.json")
+	reload_levels()
+
+func is_custom_active() -> bool:
+	return _custom_active
+
+func source_label() -> String:
+	if _custom_active:
+		return "커스텀 저장본"
+	if _source_path == LEVELS_PATH:
+		return "기본 levels.json"
+	if _source_path.begins_with("runtime://"):
+		return "런타임 미리보기"
+	return "폴백 3레벨"
 
 func count() -> int:
 	return stages().size()
