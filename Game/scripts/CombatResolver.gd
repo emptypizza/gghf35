@@ -71,7 +71,9 @@ static func resolve_trail(enemies: Array, trail, dps: float, delta: float, enemy
 				killed = true
 				break
 		if killed:
-			var pos := e.global_position
+			# Enemy는 GameManager(원점)의 직접 자식이라 position이 월드 좌표와 같다.
+			# 트리 밖 순수 로직 테스트에서도 안전하도록 다른 전투 경로와 동일하게 position을 사용한다.
+			var pos := e.position
 			e.queue_free()
 			enemies.remove_at(i)
 			enemy_killed.call(pos)
