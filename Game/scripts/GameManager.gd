@@ -137,14 +137,41 @@ const ESCORT_SLOTS := {
 # 호위(수행원) 기본 HP. 몬스터와 부딪힐 때마다 1씩 깎이고 0이 되면 전사한다(3번 부딪히면 사망).
 const ESCORT_HP := 3
 
+# Pure summon-cost transition (static so the headless selftest can cover it without a
+# scene). Returns {"allowed": bool, "coins": int} — the balance after a toggle attempt.
+# Dismissal NEVER refunds: summon gold is spent, not deposited.
+static func apply_summon_cost(coins: int, cost: int, summoning: bool) -> Dictionary:
+	if not summoning:
+		return {"allowed": true, "coins": coins}  # dismissal is free, no refund
+	if coins < cost:
+		return {"allowed": false, "coins": coins}
+	return {"allowed": true, "coins": coins - cost}
+
 # 영웅 카드 탭 → 그 영웅의 호위 NPC 소환/해제 토글. 이미 있으면 거두고, 없으면 불러낸다.
+# Summoning costs the hero's gold price (HeroRoster cost): denied with a warning SFX if
+# the run's coins can't cover it. Dismissal gives NO refund.
 func _toggle_escort(index: int) -> void:
 	if not Hud.MERCENARY_CARDS_ENABLED or _state != State.PLAYING or get_tree().paused:
 		return  # no summon/dismiss (or its SFX/FX) on a finished or paused game
 	if _escorts.has(index) and is_instance_valid(_escorts[index]):
-		_dismiss_escort(index)
+		_dismiss_escort(index)  # no refund (see apply_summon_cost)
 	else:
+		var cost: int = HeroRoster.hero_at(index).cost
+		var gate := apply_summon_cost(_coins, cost, true)
+		if not bool(gate["allowed"]):
+			# Deny: not enough gold. "lose" is the established negative/warning cue
+			# (sfx_warning.wav); the card tap itself already played "button" in the HUD.
+			AudioManager.sfx("lose")
+			return
 		_summon_escort(index)
+		if _escorts.has(index) and is_instance_valid(_escorts[index]):
+			# Deduct only after the escort actually spawned (mesh build can fail), and
+			# synchronously — logical coin state never waits on FX (same as _award_coin).
+			# Subtract (not a gate-snapshot overwrite) so a coin awarded mid-summon can
+			# never be erased if this path ever gains an await/deferred hop.
+			_coins -= cost
+			if is_instance_valid(_hud):
+				_hud.set_coins(_coins)
 	if is_instance_valid(_hud):
 		_hud.set_summoned(_summoned_set())
 

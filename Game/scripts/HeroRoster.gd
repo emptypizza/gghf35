@@ -12,6 +12,7 @@ class Hero:
 	var portrait_path: String # 카드 포트레이트용 렌더 이미지(없으면 "" → 역할 아이콘 폴백)
 	var badge_color: Color    # 레벨 배지 색
 	var role_icon: String     # 카드 역할 아이콘: "sword" | "heart" | "staff"
+	var cost: int             # summon price in run-coins (gold), deducted on summon
 	func _init(d: Dictionary, p_level: int) -> void:
 		id = d["id"]
 		name = d["name"]
@@ -21,16 +22,18 @@ class Hero:
 		portrait_path = d.get("portrait", "")
 		badge_color = d.get("badge", color.darkened(0.1))
 		role_icon = d.get("icon", "sword")
+		cost = int(d.get("cost", 0))  # 0 = free, only if a DEF ever omits it
 
 # 불변 정의(레벨은 세이브에서 주입). 인덱스 = 카드 순서.
 # portrait: 카드 포트레이트 PNG(res://assets/portraits/<id>.png — higgsfield z_image 생성 로우폴리 카드아트, 영웅색 톤). 없거나 미존재면 역할 아이콘으로 폴백.
+# cost: summon price in run-coins — deducted when the escort is summoned, never refunded.
 const DEFS := [
 	{"id": "ravi", "name": "용병W", "color": Color(0.45, 0.62, 0.95), "glb": "res://scripts/glbs/Warrior 01.glb",
-		"portrait": "res://assets/portraits/ravi.png", "badge": Color(0.30, 0.45, 0.85), "icon": "sword"},
+		"portrait": "res://assets/portraits/ravi.png", "badge": Color(0.30, 0.45, 0.85), "icon": "sword", "cost": 3},
 	{"id": "sohee", "name": "용병S", "color": Color(0.95, 0.55, 0.72), "glb": "res://assets/Gatpa.glb",
-		"portrait": "res://assets/portraits/sohee.png", "badge": Color(0.85, 0.35, 0.55), "icon": "heart"},
+		"portrait": "res://assets/portraits/sohee.png", "badge": Color(0.85, 0.35, 0.55), "icon": "heart", "cost": 5},
 	{"id": "aron", "name": "용병D", "color": Color(0.85, 0.45, 0.28), "glb": "res://scripts/glbs/Wizard 01.glb",
-		"portrait": "res://assets/portraits/aron.png", "badge": Color(0.70, 0.40, 0.22), "icon": "staff"},
+		"portrait": "res://assets/portraits/aron.png", "badge": Color(0.70, 0.40, 0.22), "icon": "staff", "cost": 7},
 ]
 
 static func count() -> int:

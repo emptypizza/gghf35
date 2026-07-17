@@ -297,6 +297,15 @@ func _ready() -> void:
 		if not (h.role_icon in ["sword", "heart", "staff"]):
 			roster_ok = false
 	_check("hero-roster-data", roster_ok)
+	# Mercenary summon costs: exactly [3, 5, 7] gold in card order (DEFS data), and the
+	# Hero object carries the copied cost field.
+	var roster_costs := []
+	for rc_d in HeroRoster.DEFS:
+		roster_costs.append(int(rc_d.get("cost", -1)))
+	_check("hero-roster-costs", roster_costs == [3, 5, 7]
+		and HeroRoster.hero_at(0).cost == 3
+		and HeroRoster.hero_at(1).cost == 5
+		and HeroRoster.hero_at(2).cost == 7)
 
 	# Board 장식 해시 결정성: 같은 입력→같은 출력(리플레이 안정), 다른 입력→보통 다른 출력
 	_check("board-hash-deterministic",
@@ -974,6 +983,18 @@ func _ready() -> void:
 		gm_script.coin_burst_count(0) == GameConfig.COIN_FX_BURST_BASE
 		and gm_script.coin_burst_count(2) == GameConfig.COIN_FX_BURST_BASE + 2
 		and gm_script.coin_burst_count(99) == GameConfig.COIN_FX_BURST_MAX)
+
+	# Summon gold gate (GameManager.apply_summon_cost pure helper, used by _toggle_escort):
+	# insufficient coins → summon denied AND no deduction; sufficient → allowed and the
+	# exact cost is deducted; dismissal (summoning=false) → allowed but NO refund.
+	var sc_deny: Dictionary = gm_script.apply_summon_cost(2, 3, true)
+	_check("summon-cost-denied-no-deduct", not bool(sc_deny["allowed"]) and int(sc_deny["coins"]) == 2)
+	var sc_exact: Dictionary = gm_script.apply_summon_cost(5, 5, true)
+	_check("summon-cost-deducted", bool(sc_exact["allowed"]) and int(sc_exact["coins"]) == 0)
+	var sc_rich: Dictionary = gm_script.apply_summon_cost(10, 7, true)
+	_check("summon-cost-deducted-rich", bool(sc_rich["allowed"]) and int(sc_rich["coins"]) == 3)
+	var sc_dismiss: Dictionary = gm_script.apply_summon_cost(4, 7, false)
+	_check("dismiss-no-refund", bool(sc_dismiss["allowed"]) and int(sc_dismiss["coins"]) == 4)
 
 	# Burst FX lifecycle on a bare Hud: nodes spawn, tweens run even headless, and
 	# everything self-cleans; the first-arrival callback fires exactly once.

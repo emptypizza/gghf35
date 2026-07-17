@@ -275,7 +275,7 @@ func _build_bottom_cards() -> void:
 		_cards.append(card)
 	_apply_summoned_states()
 
-# 카드 1장: 포트레이트(없으면 역할 아이콘) + 이름 + 레벨 배지 + "출전중" 태그 + 전체 탭 버튼.
+# 카드 1장: 포트레이트(없으면 역할 아이콘) + 이름 + 레벨 배지 + 골드 비용 배지 + "출전중" 태그 + 전체 탭 버튼.
 func _build_card(hero, index: int, pos: Vector2) -> Dictionary:
 	var root := Control.new()
 	root.position = pos
@@ -314,6 +314,25 @@ func _build_card(hero, index: int, pos: Vector2) -> Dictionary:
 	lv.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	badge.add_child(lv)
 	body.add_child(badge)
+
+	# Gold cost badge (coin icon + price), bottom-right of the portrait area — clear of
+	# the Lv badge (top-left) and the "출전중" tag (top-right). Always visible, on
+	# enabled AND flag-disabled cards alike (it dims with the body's inherited modulate).
+	var cost_badge := Panel.new()
+	var cost_size := Vector2(86, 36)
+	cost_badge.position = Vector2(CARD_W - CARD_PAD - cost_size.x - 4.0, CARD_PAD + port_h - cost_size.y - 4.0)
+	cost_badge.size = cost_size
+	cost_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cost_badge.add_theme_stylebox_override("panel", _panel_style(Color(0.0, 0.0, 0.0, 0.55), 12))
+	cost_badge.add_child(HudTheme.coin_icon(Vector2(22, 18), 12.0))
+	var cost_label := HudTheme.label(str(hero.cost), 26, Color(1, 0.86, 0.3), 6)
+	cost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cost_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cost_label.position = Vector2(38, 0)
+	cost_label.size = Vector2(42, cost_size.y)
+	cost_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cost_badge.add_child(cost_label)
+	body.add_child(cost_badge)
 
 	# "출전중" 태그(우상단, 소환 시에만 표시).
 	var tag := Panel.new()
