@@ -122,7 +122,7 @@ func _spawn_actors() -> void:
 	add_child(_move_trail)
 	_move_trail.attach(_player)
 
-	# 시작할 때 마차 주변 호위는 아무도 없다. 현재 용병 카드는 비활성이라 플레이 중 소환되지 않는다.
+	# 시작할 때 마차 주변 호위는 아무도 없다(용병 카드 탭으로 골드를 내고 소환한다).
 	_escorts.clear()
 	_hud.set_summoned({})
 

@@ -311,11 +311,11 @@ func _ready() -> void:
 	_check("board-hash-deterministic",
 		Board._hash2(3, 7) == Board._hash2(3, 7) and Board._hash2(3, 7) != Board._hash2(4, 7))
 
-	# HUD: 용병 카드 3장은 화면에 남지만 현재 모두 비활성. 중앙 GUI/전체 프레임은 여전히 생성하지 않는다.
+	# HUD: 용병 카드 3장 활성(마스터 스위치 on). 중앙 GUI/전체 프레임은 여전히 생성하지 않는다.
 	var hud := Hud.new()
 	add_child(hud)
 	_check("hud-cards", hud.hero_card_count() == HeroRoster.count()
-		and not hud.mercenary_cards_enabled()
+		and hud.mercenary_cards_enabled()
 		and not hud.has_generated_frame())
 	hud.set_summoned({0: true, 2: true})
 	_check("hud-summon-state-api", hud.summoned_count() == 2)
@@ -336,22 +336,53 @@ func _ready() -> void:
 	_check("hud-result-buttons-emit", res_fired["retry"] and res_fired["menu"])
 	hud.hide_result()
 	_check("hud-result-hidden", not hud.result_visible())
-	# 용병 카드 기능 플래그가 꺼진 동안 3장 모두 disabled이며, pressed를 직접 발생시켜도 소환 신호가 새지 않는다.
-	var pg_toggles := {"n": 0}
-	hud.hero_summon_toggled.connect(func(_i: int) -> void: pg_toggles["n"] += 1)
-	var pg_cards_disabled := true
-	for pg_card in hud._cards:
-		var card_button: Button = pg_card["button"]
-		pg_cards_disabled = pg_cards_disabled and card_button.disabled
-	var pg_btn: Button = hud._cards[0]["button"]
+	# 용병 카드 활성화 매트릭스: 잠금은 표시 잔액(set_coins) 기준 — 비용(3/5/7)에 도달한 카드만
+	# 해금(밝음+버튼 활성), 미달 카드는 딤(DISABLED_CARD_MODULATE)+버튼 비활성.
+	hud.set_summoned({})
+	var mx_locked := func() -> Array:
+		var arr: Array = []
+		for mx_card in hud._cards:
+			arr.append((mx_card["button"] as Button).disabled)
+		return arr
+	hud.set_coins(0)
+	_check("hud-card-matrix-0-all-locked", mx_locked.call() == [true, true, true]
+		and hud._cards[0]["body"].modulate == Hud.DISABLED_CARD_MODULATE)
+	hud.set_coins(3)
+	_check("hud-card-matrix-3-unlocks-first", mx_locked.call() == [false, true, true]
+		and hud._cards[0]["body"].modulate == Color.WHITE
+		and hud._cards[1]["body"].modulate == Hud.DISABLED_CARD_MODULATE)
+	hud.set_coins(5)
+	_check("hud-card-matrix-5-unlocks-two", mx_locked.call() == [false, false, true])
+	hud.set_coins(7)
+	_check("hud-card-matrix-7-unlocks-all", mx_locked.call() == [false, false, false])
+	# 잠긴 카드도 카드 영역 입력은 소비한다(STOP 유지 → 오탭이 보드 hop으로 새지 않음).
+	hud.set_coins(0)
+	_check("hud-card-locked-consumes-input",
+		(hud._cards[2]["button"] as Button).mouse_filter == Control.MOUSE_FILTER_STOP)
+	# 소환 중 카드는 잔액이 비용 미만으로 떨어져도 항상 탭 가능(거둠 허용), 미소환 카드는 잠김 유지.
+	hud.set_summoned({0: true})
+	_check("hud-card-summoned-stays-tappable",
+		not (hud._cards[0]["button"] as Button).disabled
+		and (hud._cards[1]["button"] as Button).disabled)
+	hud.set_summoned({})
+	# 카드 탭 배선: 일시정지 중엔 hero_summon_toggled가 새지 않고, 해제 후엔 카드 인덱스로 emit된다.
+	var pg_toggles := {"n": 0, "last": -1}
+	hud.hero_summon_toggled.connect(func(i: int) -> void:
+		pg_toggles["n"] += 1
+		pg_toggles["last"] = i)
+	hud.set_coins(7)  # 전부 해금 → pressed 람다의 자체 게이트(_paused)만 검증 대상
+	var pg_btn: Button = hud._cards[1]["button"]
 	var pg_prev_mute := AudioManager.is_muted()
 	AudioManager._muted = true
 	hud._paused = true
 	pg_btn.emit_signal("pressed")
+	var pg_paused_blocked: bool = pg_toggles["n"] == 0
 	hud._paused = false
 	pg_btn.emit_signal("pressed")
 	AudioManager._muted = pg_prev_mute
-	_check("hud-cards-disabled", pg_cards_disabled and pg_toggles["n"] == 0)
+	_check("hud-card-tap-paused-gate",
+		pg_paused_blocked and pg_toggles["n"] == 1 and pg_toggles["last"] == 1)
+	hud.set_coins(0)  # 이후 체크가 깨끗한 기본 상태(전부 잠김)에서 출발하도록 원복
 	# Auto-move toggle button: shipped default is manual (flag false, "OFF" label); each
 	# press flips the runtime flag AND persists it via SaveManager; the toggle emits its
 	# state for the GameManager cruise-release glue. Undo the save writes afterwards.
@@ -1097,6 +1128,37 @@ func _ready() -> void:
 	e2e_saved.free()
 	GameConfig.auto_move_enabled = false        # shipped default for anything after
 	SaveManager._data["auto_move"] = false       # coin-label block below expects a clean save baseline
+
+	# 실경로 소환 골드 게이트(라이브 GameManager._toggle_escort): 순수 헬퍼 테스트만으로는
+	# _toggle_escort의 차감 라인 삭제를 못 잡는다 — 실제 토글 경로로
+	# 거부(무차감) → 소환(정확 차감) → 거둠(무환불)을 검증한다. 전부 동기 호출(프레임 경과 없음).
+	var tg_gm: Node = e2e_main  # Main.tscn root carries GameManager.gd
+	var tg_hud: Hud = tg_gm._hud
+	var tg_coins_prev: int = tg_gm._coins
+	var tg_state_prev = tg_gm._state
+	tg_gm._state = gm_script.State.PLAYING  # _toggle_escort 전제 조건(아래에서 원복)
+	get_tree().paused = false               # 다른 전제 조건(테스트 트리는 원래 unpaused)
+	var tg_cost: int = HeroRoster.hero_at(0).cost
+	# 1) 잔액 부족 → 거부: 호위 없음 + 잔액 그대로(차감 없음).
+	tg_gm._coins = tg_cost - 1
+	tg_gm._toggle_escort(0)
+	_check("summon-e2e-deny-no-deduct",
+		not tg_gm._escorts.has(0) and tg_gm._coins == tg_cost - 1)
+	# 2) 잔액 충분 → 소환: 호위 생성 + 정확히 비용만큼 차감 + HUD 라벨 동기 갱신.
+	tg_gm._coins = tg_cost + 2
+	tg_gm._toggle_escort(0)
+	_check("summon-e2e-deducts-on-summon",
+		tg_gm._escorts.has(0) and is_instance_valid(tg_gm._escorts[0])
+		and tg_gm._coins == 2 and tg_hud._coin_label.text == "2")
+	# 3) 다시 탭 → 거둠: 호위 해제 + 잔액 불변(무환불).
+	tg_gm._toggle_escort(0)
+	_check("summon-e2e-dismiss-no-refund",
+		not tg_gm._escorts.has(0) and tg_gm._coins == 2)
+	# 이후 e2e 체크가 유효하도록 게임 상태 원복(코인·라벨·상태·카드 하이라이트).
+	tg_gm._state = tg_state_prev
+	tg_gm._coins = tg_coins_prev
+	tg_hud.set_coins(tg_coins_prev)
+	tg_hud.set_summoned({})
 
 	# Deferred coin label: on a kill the label stays put (only the logical _coins
 	# advances), then updates when the first coin ARRIVES at the pill; _finalize_run

@@ -2,8 +2,9 @@ class_name Hud
 extends CanvasLayer
 
 # 상단 점수 HUD + 하단 영웅 소환 카드 3장(TCG식) + 승/패 결과 오버레이.
-# 용병 카드는 현재 화면에만 남기고 입력·소환 기능은 비활성화한다.
-# MERCENARY_CARDS_ENABLED를 다시 켜면 탭으로 호위를 소환/해제하고 카드 상태를 강조한다.
+# 용병 카드는 탭으로 호위를 소환/해제한다(MERCENARY_CARDS_ENABLED가 마스터 스위치).
+# 카드 해금은 표시 잔액 기준: 비용(3/5/7) 이상이면 밝음·탭 가능, 미달이면 딤+버튼 비활성
+# (입력은 소비해 오탭이 보드 hop으로 새지 않음). 소환 중 카드는 잔액 무관 항상 탭 가능(거둠).
 # 승/패 시 중앙 결과 오버레이(다시 하기/스테이지 선택 버튼 → retry_pressed/menu_pressed)를 띄운다.
 # 편집 패널, 드래그 힌트, 전체 프레임 장식은 여전히 생성하지 않는다.
 
@@ -26,6 +27,7 @@ var _auto_btn: Button          # semi-auto move toggle (below the pause button)
 var _gesture := HudGestureInput.new()
 var _paused := false
 var _summoned: Dictionary = {}
+var _display_coins := 0        # latest DISPLAYED coin value (set_coins) — drives the card affordability lock
 var _last_result_summary := ""
 
 # 승/패 결과 오버레이(코드-빌드, 시작 시 숨김). 딤 배경 + 중앙 패널(타이틀·요약·버튼 2개).
@@ -41,7 +43,7 @@ const CARD_H := 224.0
 const CARD_GAP := 34.0
 const CARD_RAISE := 18.0   # 소환 중인 카드가 위로 솟는 양
 const CARD_PAD := 12.0
-const MERCENARY_CARDS_ENABLED := false  # 임시 기능 플래그: 시작 HUD의 용병 카드 3장 입력 차단
+const MERCENARY_CARDS_ENABLED := true  # Master switch for the mercenary card system (card input + summon wiring)
 const DISABLED_CARD_MODULATE := Color(0.56, 0.56, 0.56, 0.78)
 var _cards: Array = []      # 카드별 노드 묶음 {root, body, tag, button, color, index}
 var _cards_row: Control     # 카드 행 컨테이너(뷰포트 바닥 앵커)
@@ -354,7 +356,7 @@ func _build_card(hero, index: int, pos: Vector2) -> Dictionary:
 	btn.flat = true
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.mouse_filter = Control.MOUSE_FILTER_STOP
-	btn.disabled = not MERCENARY_CARDS_ENABLED
+	btn.disabled = true  # starts locked; _apply_card_state re-enables by summon/affordability state
 	btn.size = root.size
 	btn.custom_minimum_size = root.size
 	var empty := StyleBoxEmpty.new()
@@ -367,7 +369,8 @@ func _build_card(hero, index: int, pos: Vector2) -> Dictionary:
 		hero_summon_toggled.emit(index))
 	root.add_child(btn)
 
-	return {"root": root, "body": body, "tag": tag, "button": btn, "color": hero.color, "index": index}
+	return {"root": root, "body": body, "tag": tag, "button": btn, "color": hero.color,
+		"index": index, "cost": hero.cost}
 
 # 포트레이트 holder: 영웅색 진한 배경 + (있으면)포트레이트 PNG, 없으면 역할 아이콘 벡터.
 func _build_portrait(hero, pos: Vector2, dim: Vector2) -> Control:
@@ -408,12 +411,23 @@ func _apply_card_state(card: Dictionary, summoned: bool) -> void:
 	if not is_instance_valid(body):
 		return
 	var active := summoned and MERCENARY_CARDS_ENABLED
+	# Affordability lock follows the DISPLAYED balance by design: during coin-fly FX the
+	# logical _coins can briefly exceed the label, and the card must unlock the moment
+	# the number the player SEES reaches the cost (GameManager's logical gate stays as
+	# the backstop). A summoned card is ALWAYS tappable so it can be dismissed even
+	# after a purchase drops the balance below its own cost.
+	var unlocked := MERCENARY_CARDS_ENABLED and (summoned or _display_coins >= int(card["cost"]))
 	body.add_theme_stylebox_override("panel", _card_style(card["color"], active))
 	body.position.y = 0.0 if active else CARD_RAISE
-	body.modulate = Color.WHITE if MERCENARY_CARDS_ENABLED else DISABLED_CARD_MODULATE
+	body.modulate = Color.WHITE if unlocked else DISABLED_CARD_MODULATE
 	var tag = card["tag"]
 	if is_instance_valid(tag):
 		tag.visible = active
+	var btn: Button = card["button"]
+	if is_instance_valid(btn):
+		# Locked cards keep MOUSE_FILTER_STOP: a disabled button still consumes the tap,
+		# so card-area mistaps never leak into the board hop gesture layer.
+		btn.disabled = not unlocked
 
 func _apply_summoned_states() -> void:
 	for card in _cards:
@@ -443,6 +457,8 @@ func set_score(score: int, best: int) -> void:
 
 func set_coins(n: int) -> void:
 	_coin_label.text = str(n)
+	_display_coins = n
+	_apply_summoned_states()  # card affordability lock keys off the displayed balance (no polling)
 
 # ── Coin pickup FX (cashwalk-style fly-to-pill burst) ──────────────────────
 # play_coin_burst: spawn `count` small coins at screen position `from`, pop them
