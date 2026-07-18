@@ -54,6 +54,16 @@ static func resolve(enemies: Array, player: Player, grail: Grail, enemy_killed: 
 static func resolve_trail(enemies: Array, trail, dps: float, delta: float, enemy_killed: Callable) -> void:
 	if trail == null or dps <= 0.0 or delta <= 0.0:
 		return
+	if trail.visited_count() == 0:
+		# Dominant state between strokes: nothing painted. Keep the reset contract
+		# (being off the trail zeroes accumulation) without per-enemy cell math.
+		for i in range(enemies.size() - 1, -1, -1):
+			var e0: Enemy = enemies[i]
+			if not is_instance_valid(e0):
+				enemies.remove_at(i)
+			else:
+				e0.trail_dot = 0.0
+		return
 	for i in range(enemies.size() - 1, -1, -1):
 		var e: Enemy = enemies[i]
 		if not is_instance_valid(e):

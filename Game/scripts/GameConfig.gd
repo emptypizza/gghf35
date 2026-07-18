@@ -75,6 +75,15 @@ static var auto_move_enabled := false
 # a strong enemy (HP 2-3) in ~1-1.5s of trail contact. 0 disables the DoT.
 const TRAIL_DOT_DPS := 2.0
 
+# --- Move-trail vanish (paint-order tail wipe) ---
+# Stroke-end wipe: cells fade out one by one in PAINT order (staggered quadratic
+# ease-outs); the stagger span is capped so any stroke finishes within SPAN_MAX + CELL
+# (0.82s). DoT contract: "if you can see paint, it burns". Full mechanics and tuning
+# rationale live in MoveTrail.gd's header and the grail-escort design.md — single source.
+const TRAIL_FADE_CELL_SECONDS := 0.22     # per-cell fade duration (quadratic ease-out)
+const TRAIL_FADE_STAGGER_SECONDS := 0.05  # delay between successive cells starting to fade
+const TRAIL_FADE_SPAN_MAX_SECONDS := 0.6  # cap on first-to-last fade-start span
+
 # --- Coin pickup FX (cashwalk-style fly-to-pill burst on enemy kill) ---
 # Visual coins pop outward at the kill's screen position, then fly along a bezier
 # arc into the top-right coin pill. The label update is deferred to the FIRST coin
