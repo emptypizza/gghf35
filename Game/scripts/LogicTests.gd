@@ -142,6 +142,25 @@ func _ready() -> void:
 	_check("levels-stage1-compat", Array(StageState.stages()[0].get("broken_bridges", [])) == [17, 18]
 		and is_equal_approx(float(StageState.stages()[0]["spawn_interval"]), 3.0)
 		and int(StageState.stages()[0]["max_enemies"]) == 4)
+	# Broken-bridge combos are each level's gimmick identity — every level's sorted
+	# broken_bridges must be pairwise distinct. Regression gate for the 260718 lineup
+	# redesign (fixed levels 2/5 both shipping [6,7]). Applies to the shipped
+	# levels.json only: the 3-level FALLBACK_STAGES path is exempt (two fallback
+	# levels share an empty combo, and levels-json-loads already fails loudly there).
+	var combo_seen: Dictionary = {}
+	var combos_distinct := true
+	for lv_combo in StageState.stages():
+		var combo: Array = Array(lv_combo.get("broken_bridges", [])).duplicate()
+		combo.sort()
+		var combo_rows: Array = []  # drop repeated rows: [6, 6, 7] plays identically to [6, 7]
+		for row in combo:
+			if combo_rows.is_empty() or combo_rows.back() != row:
+				combo_rows.append(row)
+		var combo_key := JSON.stringify(combo_rows)
+		if combo_seen.has(combo_key):
+			combos_distinct = false
+		combo_seen[combo_key] = true
+	_check("levels-combos-distinct", combos_distinct or StageState.count() < 10)
 	# 검증자 부정 케이스: 계약 위반(빈 이름/스폰 간격 0/잔디 행(5) 다리)은 비어 있지 않은 사유를 돌려준다.
 	_check("levels-validator-rejects",
 		StageState.validate_level({"name": ""}) != ""
@@ -201,24 +220,53 @@ func _ready() -> void:
 		and mt_mmi.multimesh.instance_count == GridUtil.COLS * GridUtil.ROWS)
 	_check("movetrail-oob-ignored",
 		not mt.stamp_cell(-1, 0) and not mt.stamp_cell(GridUtil.COLS, 0) and mt.visited_count() == 2)
-	# 물 정책: 열린 물칸(익사칸)은 궤적에서 스킵, 안전한 다리 칸은 칠한다.
+	# Water policy: open water (drown cells) is skipped by the trail; safe bridge cells paint.
 	_check("movetrail-drown-policy",
 		LaneConfig.is_drown_cell(0, 6) and not LaneConfig.is_drown_cell(LaneConfig.bridge_center(), 6))
-	# 한붓 소멸: 이동 중에는 획 전체를 유지하고, 정지 판정+hold 뒤 전체가 함께 페이드한다.
+	# Paint-order wipe (tail-chase): after idle+hold, cells fade with per-cell stagger,
+	# first-painted first. 8-cell stroke (9,0)…(9,7): stagger 0.05s, cell fade 0.22s, full wipe 0.57s.
+	for tz in range(2, 8):
+		mt.stamp_cell(9, tz)
+	_check("movetrail-stroke-extends", mt.visited_count() == 8 and mt.visible_count() == 8)
 	mt._process(MoveTrail.IDLE_SECONDS + MoveTrail.HOLD_SECONDS * 0.5)
 	_check("movetrail-idle-arming",
-		mt.visited_count() == 2 and is_equal_approx(mt.alpha_multiplier(), 1.0))
-	mt._process(MoveTrail.HOLD_SECONDS * 0.5 + MoveTrail.FADE_SECONDS * 0.5)
-	_check("movetrail-fade-mid",
-		mt.visited_count() == 2 and is_equal_approx(mt.alpha_multiplier(), 0.25))
-	# 페이드 중 같은 칸 재방문도 슬롯을 유지한 채 획 전체를 최대 알파로 복구한다.
+		mt.visited_count() == 8 and is_equal_approx(mt.cell_alpha(9, 0), 1.0))
+	# Fade start +0.23s: first cell (9,0) fully vanished (0.22s elapsed); last cell (9,7)
+	# has not started fading (7*0.05 = 0.35s) so it keeps full alpha — deterministic
+	# paint-order proof. (Vanished cells retire at alpha 0; the MultiMesh buffer stays 8 —
+	# visible_count drops on clear/compaction.)
+	mt._process(MoveTrail.HOLD_SECONDS * 0.5 + 0.23)
+	_check("movetrail-fade-paint-order",
+		not mt.has_visited(9, 0) and mt.visited_count() == 7
+		and mt.has_visited(9, 7) and is_equal_approx(mt.cell_alpha(9, 7), 1.0))
+	_check("movetrail-fade-partial-mid",
+		mt.cell_alpha(9, 1) > 0.0 and mt.cell_alpha(9, 1) < 1.0)
+	# Re-input mid-wipe: surviving (visible) cells snap back to full alpha + dead-prefix
+	# compaction (visible count resyncs); fully vanished cells are not resurrected.
 	_check("movetrail-fade-restamp",
-		not mt.stamp_cell(9, 1) and mt.visited_count() == 2
-		and is_equal_approx(mt.alpha_multiplier(), 1.0))
-	mt._process(MoveTrail.CLEAR_SECONDS + 0.1)
+		not mt.stamp_cell(9, 1) and mt.visited_count() == 7 and mt.visible_count() == 7
+		and is_equal_approx(mt.cell_alpha(9, 1), 1.0) and not mt.has_visited(9, 0))
+	# Re-stepping a vanished cell repaints it into a fresh slot (compaction prevents slot leaks).
+	_check("movetrail-restamp-reuses-vanished-slot",
+		mt.stamp_cell(9, 0) and mt.visited_count() == 8
+		and is_equal_approx(mt.cell_alpha(9, 0), 1.0))
+	mt._process(MoveTrail.FADE_START_SECONDS + MoveTrail.fade_total_seconds(8) + 0.1)
 	_check("movetrail-fade-clears", mt.visited_count() == 0 and mt.visible_count() == 0)
-	# 페이드 완료 후 새 스탬프는 빈 스트로크로 정상 시작(슬롯 재사용).
+	# After a full wipe, a new stamp starts a fresh empty stroke (slots reused).
 	_check("movetrail-restamp-after-clear", mt.stamp_cell(9, 0) and mt.visited_count() == 1)
+	# Early-window recovery: re-input BEFORE any cell fully vanishes (_head still 0, cells
+	# only dimmed) must restore survivors via _recover_from_fade itself — no compaction
+	# runs on this path. Regression gate: a gutted recovery still passes the post-vanish
+	# restamp above (where _compact rewrites every live color), but fails here.
+	mt.stamp_cell(9, 1)
+	mt._process(MoveTrail.FADE_START_SECONDS + 0.1)
+	var mt_early_dimmed := mt.visited_count() == 2 \
+		and mt.cell_alpha(9, 0) > 0.0 and mt.cell_alpha(9, 0) < 1.0
+	mt.stamp_cell(9, 2)
+	_check("movetrail-fade-recovery-early",
+		mt_early_dimmed and mt.visited_count() == 3
+		and is_equal_approx(mt.cell_alpha(9, 0), 1.0)
+		and is_equal_approx(mt.cell_alpha(9, 1), 1.0))
 	mt.free()
 
 	# Player.hopped 신호는 자발적 이동(try_hop)에서만 나온다 — 넉백/첨벙 구출은 제외("자발적만").
@@ -281,9 +329,26 @@ func _ready() -> void:
 	var de3_list: Array = [de3]
 	CombatResolver.resolve_trail(de3_list, dot_trail, GameConfig.TRAIL_DOT_DPS, 0.3, dot_on_kill)  # 0.6 누적(<1)
 	_check("trail-dot-accumulates", is_equal_approx(de3.trail_dot, 0.6) and de3.hp == 3)
-	de3.position = GridUtil.cell_to_world(9, 7, 0.0)  # 궤적 밖으로 이동
+	de3.position = GridUtil.cell_to_world(9, 7, 0.0)  # move off the trail
 	CombatResolver.resolve_trail(de3_list, dot_trail, GameConfig.TRAIL_DOT_DPS, 0.1, dot_on_kill)
 	_check("trail-dot-resets-off-trail", is_equal_approx(de3.trail_dot, 0.0) and de3.hp == 3)
+	# (d) Paint-order wipe stays in sync with the DoT set: a fully vanished (first-painted)
+	#     cell is harmless; a still (partially) visible cell keeps burning — "visible paint = live DoT".
+	dot_trail.stamp_cell(9, 6)  # stamped after (9,5) → (9,5) is first paint = first to vanish
+	dot_trail._process(MoveTrail.IDLE_SECONDS + MoveTrail.HOLD_SECONDS + 0.23)  # (9,5) vanished, (9,6) mid-fade
+	var de4 := Enemy.new()
+	de4.init(dot_grail, Vector2i(9, 5), 1)
+	de4.position = GridUtil.cell_to_world(9, 5, 0.0)
+	var de5 := Enemy.new()
+	de5.init(dot_grail, Vector2i(9, 6), 2)
+	de5.position = GridUtil.cell_to_world(9, 6, 0.0)
+	var de45_list: Array = [de4, de5]
+	CombatResolver.resolve_trail(de45_list, dot_trail, GameConfig.TRAIL_DOT_DPS, 0.6, dot_on_kill)
+	_check("trail-dot-stops-on-vanished",
+		not dot_trail.has_visited(9, 5) and de4.hp == 1 and is_equal_approx(de4.trail_dot, 0.0))
+	_check("trail-dot-burns-while-visible", dot_trail.has_visited(9, 6) and de5.hp == 1)
+	de4.free()
+	de5.free()
 	de2.free()
 	de3.free()
 	dot_grail.free()
