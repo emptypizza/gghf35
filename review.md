@@ -943,3 +943,29 @@ Mechanism, verified line by line:
 - Evidence: Stale-comment violation is real and exactly quotable. Game/scripts/TrailPerfProbe.gd:2-3: "# Temporary headless probe (NOT committed): measures per-frame cost of MoveTrail's / # reverse-wipe loop for a marathon stroke, to check the claimed 0.5-2ms/frame burst." — but the shipped wipe is forward paint-order: Game/scripts/MoveTrail.gd:7-9 header says "wiped in PAINT order — the first-painted cell vanishes first and the last-painted cell last ... (flipped from the earlier rewind after playtest feedback)", and _update_fade retires from _head forward (MoveTrail.gd:159-164, "first painted dies first…
 
 Full JSON: task output wy2i2p9b5; journal wf_7c4ef603-72d.
+
+---
+
+# Round 3 — 2026-07-18 (xhigh, 10 angles × verify × sweep; scope: trail-fade rework + 10-stage lineup redesign + rules cleanup)
+
+Pipeline: 10 finder angles (36 raw) → dedup 32 → 1-vote verify (0 refuted) → sweep (+1) → delta pass-2 (5 more on stage docs/test). Consolidated to 15 unique defects below. Selftest before/after fixes: 176 → **177 ALL PASS**; Main.tscn headless clean.
+
+| # | Verdict | Where | Defect | Status |
+|---|---|---|---|---|
+| 1 | CONFIRMED | MoveTrail.gd `_recover_from_fade` | Recovery gutted ("MUTATION" comment left in tree): re-input during early wipe (_head==0) left cells permanently dimmed; `_dim_to` dead state; contradicted design.md + own header | **FIXED** — restores `[_head, _dim_to)` to full alpha, resets wipe state |
+| 2 | CONFIRMED | LogicTests `movetrail-fade-restamp` | Only exercised post-vanish path (_head>0) where `_compact` masks a broken recovery — mutation passed ALL PASS | **FIXED** — new `movetrail-fade-recovery-early` check pins the _head==0 path (fails under the mutation, verified) |
+| 3 | CONFIRMED | LogicTests `levels-combos-distinct` | Keyed on non-deduplicated rows: `[6,6,7]` vs `[6,7]` gameplay-identical but evaded the identity gate; also failed on 3-level FALLBACK_STAGES | **FIXED** — rows deduped before keying; fallback path exempt |
+| 4 | CONFIRMED | CombatResolver.resolve_trail | Iterated every enemy each frame (world_to_cell + has_visited) even with zero painted cells — the dominant state | **FIXED** — empty-trail fast path (keeps the off-trail reset contract) |
+| 5 | CONFIRMED | MoveTrail header/_update_fade | "O(window), not O(stroke)" claim false under span cap (window→~0.37×stroke past ~13 cells); per-frame CPU instance-color writes on gl_compat | **FIXED (docs)** — honest complexity note; mechanism accepted (bounded by 570-cell board, probe exists) |
+| 6 | CONFIRMED | TrailPerfProbe.gd | Temp probe inside Game/scripts: parsed every boot, would ship in APK/web exports; header described the removed reverse-wipe | **FIXED** — moved to tools/, header corrected, .uid removed |
+| 7 | CONFIRMED | StageState.parse_levels_array | Combo-distinctness enforced only in selftest, not the shared validation gate (editor/custom levels can save dupes) | ACCEPTED — deliberate: distinctness is a shipped-lineup design contract; custom/editor levels may repeat combos; runtime enforcement would trigger 3-level fallback on user files |
+| 8 | CONFIRMED | MoveTrail `_fade_base`/`_fade_len` | Provably always 0/_count (wipe can only arm with _head==0) — redundant derivable state | DEFERRED — zero-value churn pre-ship |
+| 9 | CONFIRMED | GameConfig TRAIL_FADE_* block | 4th copy of the wipe rationale prose (MoveTrail header + design.md ×2) | **FIXED** — shortened to a pointer |
+| 10 | CONFIRMED | LogicTests trail tests | Magic literals 0.23/7*0.05 bake TRAIL_FADE_* values into test math instead of deriving like fade_total_seconds(8) | DEFERRED — tests pass and pin behavior; retune requires touching both anyway |
+| 11 | CONFIRMED | MoveTrail.visible_count | Counts retired alpha-0 prefix during a wipe (misnomer documented into test comment); visited_count is the honest live count | DEFERRED — API rename is a breaking sweep |
+| 12 | CONFIRMED | MoveTrail._compact | Hand-rolls inverse of `cz*COLS+cx` with float division; GridUtil owns all other cell math | DEFERRED — candidate GridUtil.cell_index/index_to_cell helper |
+| 13 | CONFIRMED | LogicTests new comments | New Korean code comments violated CLAUDE.md/docs.md English rule (file historically Korean) | **FIXED** — new blocks translated; pre-existing comments untouched |
+| 14 | CONFIRMED | MoveTrail._update_fade | fade_interval() recomputed every fade frame though constant per wipe | DEFERRED — micro; fix adds state |
+| 15 | CONFIRMED | Delta pass-2 (docs) | 하단행 direction gloss inverted ([7,18] are the FAR rows); L4 "강적 궤적" read as enemy-emitted DoT; 260705 stale combo list linked as current; fallback test noise | **FIXED** — wording corrected in 260710/260718 docs, 260705 got a superseded notice |
+
+Round-3 fix verification: `/opt/homebrew/bin/godot --headless --path Game res://Tests.tscn` → 177 PASS / ALL PASS; `res://Main.tscn --quit-after 450` → 0 SCRIPT/Parse errors.
