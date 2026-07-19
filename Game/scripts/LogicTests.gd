@@ -1589,6 +1589,8 @@ func _ready() -> void:
 		and HeroRoster.hero_at(2).name == "포포")
 	# --- /character parity P1 (260720) ---
 
+	_test_kit_crash()
+
 	print("[selftest] ALL PASS" if _fail == 0 else "[selftest] %d FAIL" % _fail)
 	get_tree().quit(0 if _fail == 0 else 1)
 
@@ -1624,3 +1626,149 @@ func _check(test_name: String, ok: bool) -> void:
 	print("[selftest] %s: %s" % [test_name, "PASS" if ok else "FAIL"])
 	if not ok:
 		_fail += 1
+
+# --- KIT CRASH minigame sim (260720) ---------------------------------------
+# Pure-logic port of kit-crash.html: deterministic box field, gauge → launch →
+# bounce physics → stop. All checks are seeded (no randi) so CI is stable.
+# The sim is load()ed at runtime (not referenced via class_name) so this file
+# still parses standalone under pre-commit --check-only outside this project.
+func _test_kit_crash() -> void:
+	var KCS = load("res://scripts/KitCrashSim.gd")
+
+	# Box field: same seed → identical layout; gaps/types/flags within contract.
+	var boxes_a: Array = KCS.gen_boxes(7)
+	var boxes_b: Array = KCS.gen_boxes(7)
+	var gen_same: bool = boxes_a.size() == boxes_b.size() and boxes_a.size() > 0
+	var gen_ok := true
+	var prev_x: float = float(KCS.BOX_FROM)
+	for i in boxes_a.size():
+		var ba: Dictionary = boxes_a[i]
+		if gen_same:
+			var bb: Dictionary = boxes_b[i]
+			gen_same = ba["x"] == bb["x"] and ba["type"] == bb["type"]
+		var gap: float = float(ba["x"]) - prev_x
+		gen_ok = gen_ok and gap >= float(KCS.BOX_GAP_MIN) - 0.001 \
+			and gap <= float(KCS.BOX_GAP_MIN) + float(KCS.BOX_GAP_VAR) + 0.001 \
+			and String(ba["type"]) in ["kit", "rainbow", "wet"] and not bool(ba["hit"])
+		prev_x = float(ba["x"])
+	_check("kitcrash-boxgen-deterministic", gen_same)
+	_check("kitcrash-boxgen-gaps-types", gen_ok)
+
+	# Gauge ping-pongs inside [0,1] and lock_angle maps 0→ANGLE_MIN, 1→ANGLE_MAX.
+	var g = KCS.new(1, 0.0)
+	var gauge_ok := true
+	var saw_down := false
+	for i in 240:
+		g.step(1.0 / 60.0)
+		gauge_ok = gauge_ok and g.gauge >= 0.0 and g.gauge <= 1.0
+		saw_down = saw_down or g.gauge_dir < 0.0
+	_check("kitcrash-gauge-pingpong", gauge_ok and saw_down and g.phase == "angle")
+	g.gauge = 0.0
+	g.lock_angle()
+	var min_angle: float = float(g.angle)
+	var g2 = KCS.new(1, 0.0)
+	g2.gauge = 1.0
+	g2.lock_angle()
+	_check("kitcrash-angle-lock-bounds",
+		absf(min_angle - float(KCS.ANGLE_MIN)) < 0.001
+		and absf(float(g2.angle) - float(KCS.ANGLE_MAX)) < 0.001
+		and g.phase == "power" and g2.phase == "power")
+
+	# Launch after CRASH_TIME: velocity matches angle/power exactly; smash is
+	# air-only and finite; a wet box brakes vx; a kit box relaunches + refills.
+	g.gauge = 0.5
+	g.lock_power()
+	var pre_smash: bool = g.do_smash()  # crash phase: must refuse
+	for i in ceili(float(KCS.CRASH_TIME) * 60.0) + 1:
+		g.step(1.0 / 60.0)
+	var v: float = float(KCS.V_MIN) + 0.5 * (float(KCS.V_MAX) - float(KCS.V_MIN))
+	var a: float = deg_to_rad(float(KCS.ANGLE_MIN))
+	_check("kitcrash-launch-velocity", g.phase == "fly" and not pre_smash
+		and absf(float(g.vx) - cos(a) * v) < v * 0.02 and float(g.vy) < 0.0
+		and g.events.size() >= 3 and String(g.events[2]) == "launch")
+	var smash_ok: bool = g.do_smash() and int(g.smash) == int(KCS.SMASH_MAX) - 1 \
+		and bool(g.smash_pending)
+	var refused := 0
+	for i in int(KCS.SMASH_MAX) + 2:
+		if not g.do_smash():
+			refused += 1
+	# Grounded refusal branch (fly phase, rolling on the ground, charges available).
+	g.grounded = true
+	g.smash = int(KCS.SMASH_MAX)
+	var grounded_refused: bool = not g.do_smash() and int(g.smash) == int(KCS.SMASH_MAX)
+	_check("kitcrash-smash-air-only-capped", smash_ok and refused >= 2 and grounded_refused)
+
+	var wet = KCS.new(2, 0.0)
+	wet.phase = "fly"
+	wet.grounded = false
+	wet.vx = 1000.0
+	wet.vy = 0.0
+	wet.py = float(KCS.GROUND_Y)
+	wet.boxes = [{"x": wet.px, "type": "wet", "hit": false}]
+	wet.step(0.001)
+	_check("kitcrash-wet-box-brakes", bool(wet.boxes[0]["hit"])
+		and float(wet.vx) < 1000.0 * float(KCS.WET_VX) * 1.05
+		and float(wet.vx) > 1000.0 * float(KCS.WET_VX) * 0.95
+		and wet.events.size() > 0
+		and String(wet.events[wet.events.size() - 1]) == "box:wet")
+
+	var kit = KCS.new(3, 0.0)
+	kit.phase = "fly"
+	kit.grounded = false
+	kit.smash = 0
+	kit.vx = 500.0
+	kit.vy = 100.0
+	kit.py = float(KCS.GROUND_Y) - 10.0
+	kit.boxes = [{"x": kit.px, "type": "kit", "hit": false}]
+	kit.step(0.001)
+	# Setup has |vy|*KEEP < BOUNCE_MIN, so the relaunch must be exactly -KIT_BOUNCE_MIN
+	# and vx exactly 500*KIT_VX (±1% for the frame's friction) — two-sided so an
+	# over-strong effect fails too.
+	_check("kitcrash-kit-box-relaunch", bool(kit.boxes[0]["hit"])
+		and absf(float(kit.vy) + float(KCS.KIT_BOUNCE_MIN)) < float(KCS.KIT_BOUNCE_MIN) * 0.01
+		and absf(float(kit.vx) - 500.0 * float(KCS.KIT_VX)) < 500.0 * float(KCS.KIT_VX) * 0.01
+		and not bool(kit.grounded) and int(kit.smash) == 1)
+
+	# Seeded full-run fuzz: every run terminates in 'stopped' with finite state,
+	# in-range meters, and session-best carryover exactly max(prev, dist).
+	var carried_best := 0.0
+	var runs_ok := true
+	var best_ok := true
+	var fuzz_runs := 60
+	for run_i in fuzz_runs:
+		var sim = KCS.new(run_i + 1, carried_best)
+		var rr = KCS.Lcg.new(9000 + run_i)
+		for i in 1 + int(rr.nextf() * 90.0):
+			sim.step(1.0 / 60.0)
+		sim.lock_angle()
+		for i in 1 + int(rr.nextf() * 70.0):
+			sim.step(1.0 / 60.0)
+		sim.lock_power()
+		var guard := 0
+		while sim.phase != "stopped" and guard < 20000:
+			guard += 1
+			sim.step(1.0 / 60.0)
+			if sim.phase == "fly" and not sim.grounded:
+				var roll: float = rr.nextf()
+				if roll < 0.004:
+					sim.do_smash()
+				elif roll < 0.010:
+					sim.set_boost(true)
+				elif roll < 0.016:
+					sim.set_boost(false)
+			runs_ok = runs_ok and sim.smash >= 0 and int(sim.smash) <= int(KCS.SMASH_MAX) \
+				and sim.boost >= 0.0 and float(sim.boost) <= float(KCS.BOOST_MAX)
+		var finite: bool = is_finite(float(sim.px)) and is_finite(float(sim.py)) \
+			and is_finite(float(sim.vx)) and is_finite(float(sim.vy)) \
+			and is_finite(float(sim.dist))
+		runs_ok = runs_ok and sim.phase == "stopped" and finite and sim.dist >= 0.0 \
+			and float(sim.dist) <= float(KCS.BOX_FIELD_M) * 2.0 \
+			and not sim.result.is_empty() \
+			and String(sim.events[sim.events.size() - 1]).begins_with("stop:")
+		best_ok = best_ok \
+			and absf(float(sim.best) - maxf(carried_best, float(sim.dist))) < 0.001 \
+			and bool(sim.new_best) == (float(sim.dist) > carried_best)
+		carried_best = float(sim.best)
+	_check("kitcrash-fuzz-%d-runs-terminate" % fuzz_runs, runs_ok)
+	_check("kitcrash-fuzz-best-carryover", best_ok and carried_best > 0.0)
+# --- /KIT CRASH minigame sim (260720) --------------------------------------

@@ -56,6 +56,17 @@ func _ready() -> void:
 		AudioManager.sfx("button")
 		get_tree().change_scene_to_file("res://LevelEditor.tscn"))
 
+	# KIT CRASH!! — 캔버스 미니게임(자전거 충돌 발사) 진입.
+	var kit := MenuUI.button(self, "KIT CRASH!!", 44, MenuUI.BLUE)
+	kit.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	kit.offset_left = -260
+	kit.offset_right = 260
+	kit.offset_top = 370
+	kit.offset_bottom = 470
+	kit.pressed.connect(func() -> void:
+		AudioManager.sfx("button")
+		get_tree().change_scene_to_file("res://KitCrash.tscn"))
+
 	# 사운드 토글(우상단).
 	_sound_btn = MenuUI.button(self, _sound_glyph(), 34, MenuUI.BLUE)
 	_sound_btn.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
