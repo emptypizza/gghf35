@@ -969,3 +969,99 @@ Pipeline: 10 finder angles (36 raw) → dedup 32 → 1-vote verify (0 refuted) �
 | 15 | CONFIRMED | Delta pass-2 (docs) | 하단행 direction gloss inverted ([7,18] are the FAR rows); L4 "강적 궤적" read as enemy-emitted DoT; 260705 stale combo list linked as current; fallback test noise | **FIXED** — wording corrected in 260710/260718 docs, 260705 got a superseded notice |
 
 Round-3 fix verification: `/opt/homebrew/bin/godot --headless --path Game res://Tests.tscn` → 177 PASS / ALL PASS; `res://Main.tscn --quit-after 450` → 0 SCRIPT/Parse errors.
+
+
+---
+
+# 2026-07-19 mockup2 환경 패리티 diff 리뷰 (ship 전 polish, wf_2a9f66e5)
+6앵글 finder + finding당 3 refuter 다수결, 66 에이전트. 대상: 미커밋 워킹트리(mockup2 환경 패스). 확정 17 / 기각 3.
+
+## C1 [s2] Solid props sit on actor-walkable/spawnable cells and fully hide actors
+- 위치: `Game/scripts/Board.gd:664` (앵글 gameplay-invariants, refute 0/3)
+- 내용: _build_field_props places large opaque props on cells actors occupy: kiln at (14,13) and stand at (13,11) are grass cells; wagon at (5,12) and cart at (14,24) sit directly ON the PATH lane rows (LaneConfig.PATH_BANDS = z12/z24) that the player crosses and ground enemies traverse when detouring horizontally (LaneConfig.ground_step returns pure-x steps along these rows). EnemySpawner.choose_spawn_cell rejects only water rows, so an enemy can spawn literally inside the kiln — e.g. grail at start (9,2): manhattan to (14,13)=16, inside the 10..16 spawn band. The kiln (0.95x0.85 base, ~1.4 tall) and wagon (full-cell canopy up to y~0.9) fully enclose a standing goblin/player, making a live hazard invisible until it hits the escort. Rules are unchanged (no collision), but this is a gameplay-affecting occlusion regression introduced by the visual pass.
+- 수정안: Keep tall/enclosing props off cells actors traverse: move kiln/stand/wagon/cart half a cell toward the forest side (x<=4 / x>=15 lateral offset within the node, cells stay reserved), or cap their silhouettes so an actor at the cell stays visible (open-frame stand is fine; kiln/wagon canopy are not). Do not fix by editing spawn logic — that would break the pure-visual contract.
+
+## C2 [s4] Fence rail/post geometry pierces the kiln at (14,13)
+- 위치: `Game/scripts/Board.gd:670` (앵글 gameplay-invariants, refute 0/3)
+- 내용: _make_fence_x(GridUtil.COLS - 6, 13, 3) spans x=13..15 at z=13, and _make_kiln(GridUtil.COLS - 5, 13) sits at x=14 on the same row: the fence post at x=14 and the continuous rail (y=0.30) run through the kiln body (y 0.005..0.555). The kiln hides the post, but the rail visibly enters/exits the stone on both sides.
+- 수정안: Split the fence into two 1-post runs at x=13 and x=15 (count=1 each), or shift the run to z=14.
+
+## C3 [s3] Tile mipmap intent is void: imports have mipmaps/generate=false
+- 위치: `Game/scripts/Board.gd:75` (앵글 performance, refute 0/3)
+- 내용: _ground_mat now sets TEXTURE_FILTER_NEAREST_WITH_MIPMAPS and the comment claims 'MIPMAPS 유지(원거리 시머 방지)', but all four regenerated tile textures (grass/path/plank/water .png.import) still have mipmaps/generate=false, and since these materials are built at runtime via load(), detect_3d never re-imports them. The sampler silently degrades to plain NEAREST with LOD clamped to 0. On gl_compat phones the ground (most of the frame) samples a 256x256 RGBA8 texture at ~2-3x minification with no mip chain — texel-skipping, cache-unfriendly fetches on mobile GPUs plus edge shimmer while scrolling — and the top-of-screen DOF blur the comment relies on to hide shimmer is forward_plus-only, so phones get neither. Note the art is authored on a 32x32 grid and pre-upscaled 8x with NEAREST in make_map_tiles.py, so the shipped 256px texture carries 64x the texels for zero visual gain under nearest filtering.
+- 수정안: Either set mipmaps/generate=true in the four tile .import files (and reimport), or better for mobile: ship the 32x32 PNGs directly (drop the 8x upscale in make_map_tiles.py save32) — visually identical under NEAREST, 64x less texture memory/bandwidth, and magnification-only under the ortho camera so mipmaps become unnecessary. Update the Board.gd:74 comment to match reality.
+
+## C4 [s3] Field props add ~50 unbatched MeshInstance3D with unique meshes
+- 위치: `Game/scripts/Board.gd:664` (앵글 performance, refute 0/3)
+- 내용: _build_field_props creates ~50 individual MeshInstance3D nodes (wagon 9, kiln 5, stand 6, cart 7, six _make_fence_x runners = 23), each a separate draw call with a freshly allocated BoxMesh/CylinderMesh — all inside the visible band x∈[4,15] so none are frustum-culled. This cuts against the file's own pattern: identical small props (crates, barrels, rocks, and now tree cubes via _flush_trees) are batched with _multimesh_layer. Concretely, the 17 fence posts are identical BoxMesh(0.1,0.42,0.1) with the same wood material (17 draw calls that could be 1), and the 6 wheels + stand stump use CylinderMesh defaults (radial_segments=64, rings=4, ~1.3k verts each) where existing code sets 5-10 segments (tuft=5, lily pad=6, shadow=10). ~50 extra draw calls is a per-frame CPU cost on gl_compat phones where draw-call overhead dominates; the tree rework's batching win is partially spent here.
+- 수정안: Accumulate identical parts into transform arrays and emit via _multimesh_layer (fence posts/rails, wheels, crates), reuse one shared mesh resource per shape instead of new-ing per part, and set radial_segments explicitly (8-10) on wheel/stump cylinders.
+
+## C5 [s4] Tree shadow discs are closed cylinders in the transparent pass
+- 위치: `Game/scripts/Board.gd:614` (앵글 performance, refute 1/3)
+- 내용: _flush_trees emits ground-shadow blobs as full CylinderMesh (10 radial segments, side wall + bottom cap) with an alpha-blended unshaded material. Only the top cap is ever visible (height 0.02, sitting 0.002-0.022 above the grass top under a fixed top-down ortho camera), so roughly two-thirds of the vertices and the hidden faces are wasted in the transparent pass, which is the most expensive place to waste them on tiled mobile GPUs. It is one MultiMesh (~15 instances) so the absolute cost is small.
+- 수정안: Use a flat disc: PlaneMesh sized ~1.04, or a low-segment circle mesh; same visual, fewer transparent fragments/verts. (Same applies to CharacterMesh.make_blob_shadow if it shares the pattern.)
+
+## C6 [s4] Lily pads intersect passing logs; clearance comment is wrong
+- 위치: `Game/scripts/Board.gd:633` (앵글 headless-determinism, refute 0/3)
+- 내용: Comment claims pads float above water (-0.10) and pass under logs at y=0.10, but Log.gd uses LOG_Y=0.10 with cylinder radius 0.28, putting the log underside at y=-0.18. Pads at y=-0.055 (top -0.0375) and blooms (top ~0.07) sit inside the log's swept volume on columns x=4/5/14/15 of every river row, so geometry briefly clips through log sides as logs enter/leave a pad cell. From the near-top-down ortho camera this mostly reads as occlusion, so it is cosmetic; headless/determinism unaffected (placement is _hash2-driven, no collision).
+- 수정안: Either lower pads to sit below the log underside visual (or accept occlusion and fix the comment to say pads are covered, not passed over), e.g. drop pad y to about -0.085 and bloom offset accordingly, and correct the '통나무 아래로 지나간다' comment.
+
+## C7 [s3] Sparkle hash sin() argument grows to ~1.2e6 rad; degrades on mobile GPUs
+- 위치: `Game/scripts/shaders/water.gdshader:46` (앵글 shader-mobile, refute 0/3)
+- 내용: cell_hash(cell + vec2(tt*7.0, tt*3.0)) feeds fract(sin(dot(c, vec2(12.9898, 78.233)))*43758.5453). With TIME wrapping only at the default 3600 s (no time_roll_over override in project.godot), the dot argument reaches ~1.2e6 radians (25200*12.9898 + 10800*78.233). fp32 ULP at that magnitude is ~0.06-0.125 rad, and sin range reduction on the Adreno/Mali GPUs that run the gl_compatibility mobile build is only reliable to roughly |x| < 1e4 — the canonical fract(sin(dot)) hash is known to collapse into correlated streaks/frozen or banded values there. Net effect: the foam-sparkle layer degenerates (streaking, stuck pixels, or vanishing sparkles) after minutes of play on exactly the phone target this pass serves. This is new in v2 — the HEAD shader never routed TIME through this hash (its flow*TIME sine args peak ~5.7e3).
+- 수정안: Wrap the temporal offset before it enters the hash, e.g. `float th = mod(tt, 289.0); float tw = cell_hash(cell + vec2(th * 7.0, th * 3.0));` (or mod each component). The hash output is random-valued, so the wrap seam is invisible; this bounds the sin argument to ~1.6e5... use mod(tt, 41.0) to stay under 1e4 if being strict. Desktop forward_plus is unaffected either way.
+
+## C8 [s4] Posterize comment says 3 bands but code produces 4 levels
+- 위치: `Game/scripts/shaders/water.gdshader:43` (앵글 shader-mobile, refute 0/3)
+- 내용: `float mp = floor(m * 3.0 + 0.5) / 3.0;` with m in [0,1] yields four output levels {0, 1/3, 2/3, 1}, not the "3단 포스터라이즈" the comment (and the parity design doc's 3-band water description) states. Purely cosmetic mismatch — rendering is deterministic and GLES3-safe either way — but the comment will mislead the next tuning pass.
+- 수정안: Either fix the comment to "4단" or, if 3 flat bands are the intended mockup2 look, use `float mp = min(floor(m * 3.0), 2.0) / 2.0;` which maps m to exactly {0, 0.5, 1}.
+
+## C9 [s3] Fence runner at z=13 passes through the kiln prop
+- 위치: `Game/scripts/Board.gd:670` (앵글 consistency-quality, refute 0/3)
+- 내용: _build_field_props places the kiln at (COLS-5, 13) = (14,13) (line 666) and then _make_fence_x(COLS-6, 13, 3) spans cells x=13,14,15 on the same row z=13. The fence rail (y=0.30, a 2.1-unit box centered on x=14) runs straight through the kiln stone body (0.95 x 0.55 x 0.85 centered at (14, 0.28, 0)), visibly entering and exiting its side faces, and the middle fence post at x=14 is fully buried inside the kiln. This is the only prop/prop collision in the set (all other fence runners are on different rows from wagon/stand/cart), which points to a copy-paste placement slip rather than intentional composition.
+- 수정안: Move the fence runner off the kiln cell (e.g. a different z row, or split into two 1-post segments flanking the kiln at x=13 and x=15), and update PROP_RESERVED to match.
+
+## C10 [s4] tree.png billboard asset is now dead; stale comment in Enemy.gd
+- 위치: `Game/scripts/gen/props/tree.png:?` (앵글 consistency-quality, refute 0/3)
+- 내용: The rewritten _make_tree (Board.gd) dropped the CharacterMesh.build_billboard("res://scripts/gen/props/tree.png", ...) path entirely in favor of batched voxel cubes. Grep shows tree.png now has zero code consumers (only its own .import references it), so the asset ships dead weight. Additionally Enemy.gd:174 still says depth handling is "나무·마차·성배마차 빌보드(build_billboard 기본값)와 동일" — trees are no longer billboards, so that comment is stale.
+- 수정안: Delete Game/scripts/gen/props/tree.png (+ .import) or note it as intentionally retained, and drop "나무" from the Enemy.gd:174 comment.
+
+## C11 [s4] Two near-identical wood colors defeat _mat cache; literal repeated 5x
+- 위치: `Game/scripts/Board.gd:682` (앵글 consistency-quality, refute 0/3)
+- 내용: The new props use wood Color(0.55, 0.40, 0.24) in _make_wagon (682), _make_stand (764), _make_cart (811), while _make_fence (539) and the new _make_fence_x (857) use Color(0.54, 0.40, 0.24) — a visually indistinguishable near-duplicate that creates a second StandardMaterial3D in the _mat cache and looks like a copied-from-_make_fence typo. The prop wood/dark palette literals are repeated across five functions with no shared constant, so future tone tweaks will drift.
+- 수정안: Hoist shared prop palette consts (e.g. const WOOD := Color(0.55, 0.40, 0.24), DARK_WOOD, CREAM) at the top of Board.gd and use them in all _make_* prop builders including _make_fence/_make_fence_x.
+
+## C12 [s4] DOF gate re-derives forward_plus check instead of reusing heavy_fx_ok
+- 위치: `Game/scripts/GameManager.gd:354` (앵글 consistency-quality, refute 0/3)
+- 내용: _build_environment already computes `var heavy_fx_ok := RenderingServer.get_current_rendering_method() == "forward_plus"` at line 309 (used for SSAO and sun shadows). The new DOF block at line 354, in the same function, inlines the identical expression again. If the heavy-FX gating rule ever changes (e.g. also allowing "mobile" renderer), the two sites can silently diverge, splitting contract 4 into two sources of truth.
+- 수정안: Reuse the existing local: `if GameConfig.DOF_TILT_SHIFT and heavy_fx_ok:`.
+
+## C13 [s4] PROP_RESERVED hand-duplicates prop coordinates; only edge forest honors it
+- 위치: `Game/scripts/Board.gd:16` (앵글 consistency-quality, refute 0/3)
+- 내용: PROP_RESERVED is a manually maintained mirror of the placements in _build_field_props ~230 lines away — every future prop move must be edited in two places (the current entries do match, verified cell-by-cell). Also, only _build_edge_forest consults it: _build_ground_detail (tufts/pebbles) and _build_flowers still scatter geometry on the same grass cells, burying instances inside the kiln/stand/fence footprints — invisible but wasted MultiMesh instances and a latent poke-through risk if prop shapes shrink.
+- 수정안: Derive the reserved set from a single placement table that _build_field_props also consumes (cell -> builder + fence spans), and have the flower/tuft passes skip PROP_RESERVED cells too.
+
+## C14 [s3] design.md §6 still claims trees are billboards — contradicted by this diff
+- 위치: `Game/docs/features/260614-grail-escort-prototype/design.md:317` (앵글 docs-tests-sync, refute 1/3)
+- 내용: This diff deletes the billboard tree path in Board._make_tree (CharacterMesh.build_billboard + make_sprite_shadow are gone; trees are now voxel-cube MultiMesh with a cylinder _shadow_mat ground shadow). Only the 2026-07-19 changelog block was added at the top, but §6 current-state text was not synced: line 264 lists 나무 among build_billboard users ('나무·마차·포탈 = `build_billboard` 기본'), line 317's silhouette-shadow coverage list still ends with '가장자리 나무 빌보드(실루엣)', and line 382 still says '숲(나무)...는 아직 프리미티브 placeholder — 실제 lowpoly/스프라이트 에셋 교체는 후속'. All three now describe removed code. .claude/rules/docs.md requires design.md to be updated in the same change when behavior/structure changes — design.md is the declared single source of truth.
+- 수정안: In the same pass, update lines 264/317/382: drop 나무 from the build_billboard list, replace '가장자리 나무 빌보드(실루엣)' with the voxel-tree MultiMesh ground-shadow description (_shadow_mat cylinder), and remove 숲(나무) from the placeholder backlog line.
+
+## C15 [s3] No selftest for PROP_RESERVED sync or prop-placement contracts
+- 위치: `Game/scripts/Board.gd:16` (앵글 docs-tests-sync, refute 0/3)
+- 내용: PROP_RESERVED is a hand-maintained duplicate of the grass-cell footprint of _build_field_props (17 Vector2i entries mirroring fence runs, kiln, stand). If anyone moves a prop or fence without editing the const, edge-forest trees silently overlap props again — exactly the drift class the repo's recent history treats as test-worthy (cf. levels-combos-distinct, board-hash-deterministic in LogicTests.gd). LogicTests.gd is untouched by this diff: nothing asserts PROP_RESERVED consistency, nor the hard contracts that all prop x-coords avoid the center corridor x8-10 and that props stay off the landmark-owned village strip z=27/28. All of this is pure Vector2i/lane math, headless-testable without instantiating the scene.
+- 수정안: Add LogicTests checks: (a) every PROP_RESERVED key is a GRASS lane cell within edge_cols; (b) prop/fence placement data (extract the _build_field_props coordinate list into a testable const) covers exactly the PROP_RESERVED grass cells; (c) no prop x in 8..10 and no prop z in {27,28}.
+
+## C16 [s4] plan.md tree size range 0.9~1.26 contradicts code 0.95~1.35
+- 위치: `Game/docs/features/260719-mockup2-graphics-parity/plan.md:25` (앵글 docs-tests-sync, refute 0/3)
+- 내용: plan.md's voxel-tree row says '크기 0.9~1.26', but Board.gd _make_tree computes `var s := 0.95 + float(h % 5) * 0.10` giving 0.95~1.35 (the code comment itself says 0.95~1.35). Neither endpoint of the doc range matches the shipped constants.
+- 수정안: Change plan.md line 25 to '크기 0.95~1.35' to match Board.gd.
+
+## C17 [s4] '큐브 8~12개' claim vs fixed 11-leaf-cube tree construction
+- 위치: `Game/docs/features/260614-grail-escort-prototype/design.md:47` (앵글 docs-tests-sync, refute 1/3)
+- 내용: design.md line 47, plan.md line 25, and the Board.gd _make_tree header comment all say trees are '큐브 8~12개', implying per-tree count variation. The code builds a constant layer layout: layer0 = 5 fixed cells + 2 corner picks (7), layer1 = 3, layer2 = 1 → always 11 leaf cubes (+1 trunk = 12); only jitter and corner choice vary, never the count (coincident corner picks produce two overlapping cubes, still 11 instances).
+- 수정안: State the actual construction ('잎 큐브 11개 + 몸통 1', 코너 변주만) in design.md:47, plan.md:25, and the _make_tree comment, or make the count actually vary if variation was intended.
+
+## 기각 (다수결 refute)
+- [s3] Lily pads/blooms on lethal drown cells create false landable affordance @ Game/scripts/Board.gd (refute 2/3)
+- [s3] Kiln OmniLight3D is ungated — new per-pixel dynamic light on gl_compat phones @ Game/scripts/Board.gd (refute 3/3)
+- [s4] New kiln OmniLight is always-on for gl_compat phones @ Game/scripts/Board.gd (refute 3/3)
