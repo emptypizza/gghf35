@@ -1,3 +1,13 @@
 {
-  "language": "korean"
+  "language": "korean",
+  "permissions": {
+    "allow": [
+      "Bash(shasum *)",
+      "Bash(tools/verify-apk-fresh.sh *)",
+      "mcp__plugin_chrome-devtools-mcp_chrome-devtools__take_screenshot",
+      "mcp__plugin_chrome-devtools-mcp_chrome-devtools__list_console_messages",
+      "mcp__claude-in-chrome__read_console_messages",
+      "mcp__claude-in-chrome__tabs_context_mcp"
+    ]
+  }
 }
