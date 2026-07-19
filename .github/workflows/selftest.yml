@@ -1,0 +1,130 @@
+# CI gate: headless Godot selftest + Main-scene boot smoke.
+# See .github/workflows/README.md for the LFS caching rationale.
+name: selftest
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: selftest-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: 4.7-stable
+  # Pinned, literal download URL — never "latest".
+  GODOT_URL: https://github.com/godotengine/godot/releases/download/4.7-stable/Godot_v4.7-stable_linux.x86_64.zip
+  GODOT_BIN_NAME: Godot_v4.7-stable_linux.x86_64
+
+jobs:
+  selftest:
+    # x86_64 runner: the repo bundles Game/bin/linux/libspine_godot.linux.editor.x86_64.so
+    # (via LFS), so the spine GDExtension loads in the headless editor binary here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout (no LFS smudge)
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: Compute LFS object digest
+        id: lfs-digest
+        run: |
+          digest=$(git lfs ls-files --long | awk '{print $1}' | sort | sha256sum | cut -d' ' -f1)
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          echo "LFS object digest: ${digest}"
+
+      - name: Restore LFS object cache
+        uses: actions/cache@v4
+        with:
+          path: .git/lfs
+          key: lfs-v1-${{ runner.os }}-${{ hashFiles('**/.gitattributes') }}-${{ steps.lfs-digest.outputs.digest }}
+          restore-keys: |
+            lfs-v1-${{ runner.os }}-${{ hashFiles('**/.gitattributes') }}-
+            lfs-v1-${{ runner.os }}-
+
+      - name: Pull and materialize LFS files
+        # On a full cache hit `git lfs pull` finds every object under .git/lfs and
+        # transfers nothing; only missing objects hit the LFS bandwidth quota.
+        run: |
+          git lfs pull
+          git lfs checkout
+
+      - name: Restore Godot binary cache
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-linux-x86_64-v1
+
+      - name: Download Godot ${{ env.GODOT_VERSION }}
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/godot"
+          curl -fsSL --retry 3 -o "$HOME/godot/godot.zip" "$GODOT_URL"
+          unzip -o "$HOME/godot/godot.zip" -d "$HOME/godot"
+          rm -f "$HOME/godot/godot.zip"
+
+      - name: Set up Godot binary
+        run: |
+          GODOT="$HOME/godot/$GODOT_BIN_NAME"
+          test -f "$GODOT"
+          chmod +x "$GODOT"
+          echo "GODOT=$GODOT" >> "$GITHUB_ENV"
+          "$GODOT" --version
+
+      - name: Import project resources
+        timeout-minutes: 10
+        run: |
+          "$GODOT" --headless --path Game --import 2>&1 | tee import.log
+
+      - name: Run selftest (Tests.tscn)
+        timeout-minutes: 10
+        run: |
+          # Gate on output, not the engine exit code: the pass criterion is the
+          # literal summary line printed by Game/scripts/LogicTests.gd.
+          "$GODOT" --headless --path Game res://Tests.tscn 2>&1 | tee selftest.log || {
+            echo "::warning::Godot exited nonzero during selftest; asserting on log output"
+          }
+          if grep -n "FAIL" selftest.log; then
+            echo "::error::selftest log contains FAIL lines (see above)"
+            exit 1
+          fi
+          if ! grep -qF "[selftest] ALL PASS" selftest.log; then
+            echo "::error::selftest log is missing the literal '[selftest] ALL PASS' summary line"
+            exit 1
+          fi
+          echo "selftest gate passed: '[selftest] ALL PASS' present, no FAIL lines"
+
+      - name: Boot smoke (Main.tscn, 400 frames)
+        timeout-minutes: 5
+        run: |
+          # `shell: bash` gives -o pipefail, so a nonzero Godot exit fails this
+          # step even through the tee pipe (exit code 0 is asserted).
+          "$GODOT" --headless --path Game res://Main.tscn --quit-after 400 2>&1 | tee smoke.log
+          if grep -nE "SCRIPT ERROR|Parse Error" smoke.log; then
+            echo "::error::boot smoke log contains script/parse errors (see above)"
+            exit 1
+          fi
+          echo "boot smoke passed: exit 0, no SCRIPT ERROR / Parse Error"
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-logs-${{ github.run_id }}
+          path: |
+            import.log
+            selftest.log
+            smoke.log
+          if-no-files-found: ignore
+          retention-days: 14
