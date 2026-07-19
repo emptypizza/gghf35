@@ -36,8 +36,15 @@ const SFX := {
 
 const SFX_VOICES := 8  # 동시 재생 가능한 SFX 수(코인 연타 등 겹침 대비)
 
+# Sting/jingle events that must NEVER be evicted by the round-robin pool: they play on a
+# dedicated reserved voice. Rapid coin ticks (up to 8 sfx() per kill at max combo) can wrap
+# the 8-voice pool within a sting's ~0.9s tail and restomp the voice playing it — routing
+# win/lose to their own player makes that impossible. sfx() stays backward compatible.
+const STING_EVENTS := {"win": true, "lose": true}
+
 var _bgm_player: AudioStreamPlayer
 var _sfx_pool: Array[AudioStreamPlayer] = []
+var _sting_player: AudioStreamPlayer  # reserved voice for STING_EVENTS (outside the pool)
 var _sfx_next := 0
 var _stream_cache: Dictionary = {}
 var _current_bgm := ""
@@ -60,6 +67,10 @@ func _ready() -> void:
 		p.bus = "Master"
 		add_child(p)
 		_sfx_pool.append(p)
+
+	_sting_player = AudioStreamPlayer.new()
+	_sting_player.bus = "Master"
+	add_child(_sting_player)
 
 	_apply_settings_from_save()
 
@@ -108,8 +119,12 @@ func sfx(event: String, pitch_var: float = 0.0, pitch_base: float = 1.0, volume_
 	var stream := _load(SFX.get(event, ""))
 	if stream == null:
 		return
-	var p := _sfx_pool[_sfx_next]
-	_sfx_next = (_sfx_next + 1) % _sfx_pool.size()
+	var p: AudioStreamPlayer
+	if STING_EVENTS.has(event):
+		p = _sting_player  # reserved voice: coin ticks can never steal a playing sting
+	else:
+		p = _sfx_pool[_sfx_next]
+		_sfx_next = (_sfx_next + 1) % _sfx_pool.size()
 	p.stream = stream
 	p.volume_db = _sfx_volume_db + volume_db_offset
 	var pitch := pitch_base
@@ -151,6 +166,9 @@ func _exit_tree() -> void:
 		if is_instance_valid(p):
 			p.stop()
 			p.stream = null
+	if is_instance_valid(_sting_player):
+		_sting_player.stop()
+		_sting_player.stream = null
 	_stream_cache.clear()
 
 # ── 내부 ───────────────────────────────────────────────────────

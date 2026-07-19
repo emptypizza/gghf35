@@ -11,6 +11,7 @@ extends CanvasLayer
 signal hop_requested(dir: Vector2i, tap: bool)
 signal retry_pressed
 signal menu_pressed
+signal next_stage_pressed
 signal hero_summon_toggled(index: int)
 signal auto_move_toggled(enabled: bool)
 
@@ -30,12 +31,24 @@ var _summoned: Dictionary = {}
 var _display_coins := 0        # latest DISPLAYED coin value (set_coins) — drives the card affordability lock
 var _last_result_summary := ""
 
-# 승/패 결과 오버레이(코드-빌드, 시작 시 숨김). 딤 배경 + 중앙 패널(타이틀·요약·버튼 2개).
+# 승/패 결과 오버레이(코드-빌드, 시작 시 숨김). 딤 배경 + 중앙 패널(타이틀·요약·버튼).
 var _result_overlay: Control
+var _result_panel: Panel
 var _result_title_label: Label
 var _result_summary_label: Label
+var _result_detail_label: Label   # 패배 사유 한 줄(승리·사유 없음이면 숨김)
+var _result_next_btn: Button      # 승리 + 다음 스테이지 존재 시에만 표시(마지막 스테이지 제외)
 var _result_retry_btn: Button
 var _result_menu_btn: Button
+
+# 일시정지 상태 오버레이: 풀스크린 반투명 스크림 + "일시정지" + "탭하여 계속".
+# PROCESS_MODE_ALWAYS라 멈춘 트리에서도 탭이 먹히고, 탭 = 기존 _toggle_pause 재사용(재개).
+var _pause_overlay: Control
+
+# 첫 실행 온보딩 힌트(스테이지1 최초 진입, GameManager가 표시/해제를 지시).
+# 모든 노드 MOUSE_FILTER_IGNORE — 입력을 절대 소비하지 않는다.
+var _onboard_root: Control
+var _onboard_dismissed := false
 
 # 하단 영웅 소환 카드 레이아웃(디자인 해상도 1080x1920 기준).
 const CARD_W := 300.0
@@ -45,6 +58,14 @@ const CARD_RAISE := 18.0   # 소환 중인 카드가 위로 솟는 양
 const CARD_PAD := 12.0
 const MERCENARY_CARDS_ENABLED := true  # Master switch for the mercenary card system (card input + summon wiring)
 const DISABLED_CARD_MODULATE := Color(0.56, 0.56, 0.56, 0.78)
+
+# 결과 오버레이 버튼 스택 배치(디자인px). show_result가 보이는 버튼(다음/다시/선택)을
+# RESULT_BTN_TOP부터 RESULT_BTN_STEP 간격으로 쌓고 패널 높이를 맞춘다.
+# 2버튼(기존): 패널 560(기존과 동일 지오메트리) / 3버튼(승리+다음 스테이지): 676.
+const RESULT_BTN_TOP := 312.0
+const RESULT_BTN_STEP := 116.0
+const RESULT_BTN_H := 100.0
+const RESULT_PANEL_PAD := 32.0  # 마지막 버튼 아래 여백
 var _cards: Array = []      # 카드별 노드 묶음 {root, body, tag, button, color, index}
 var _cards_row: Control     # 카드 행 컨테이너(뷰포트 바닥 앵커)
 
@@ -54,10 +75,16 @@ func _ready() -> void:
 	_build_top_bar()
 	_build_bottom_cards()
 	_build_result_overlay()
-	# Coin-fly FX container — added LAST so flying coins/float text draw above the
-	# coin pill (canvas items paint in tree order within this layer).
+	# Coin-fly FX container — added after the result overlay so flying coins/float text
+	# draw above the coin pill (canvas items paint in tree order within this layer).
+	# PAUSABLE (unlike the ALWAYS Hud): pausing must freeze the reward presentation —
+	# coin flights/label ticks/chime all hang off tweens bound to nodes in this layer,
+	# so they halt with the tree instead of playing over the pause screen.
 	_fx_layer = Node2D.new()
+	_fx_layer.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(_fx_layer)
+	# Pause overlay LAST: its scrim must cover frozen coins/FX and everything else.
+	_build_pause_overlay()
 
 func _panel_style(bg: Color, radius: int, border_col: Color = Color(0, 0, 0, 0), border_w: int = 0) -> StyleBoxFlat:
 	return HudTheme.panel_style(bg, radius, border_col, border_w)
@@ -187,6 +214,8 @@ func _toggle_pause() -> void:
 	get_tree().paused = _paused
 	if _pause_btn != null:
 		_pause_btn.text = ">" if _paused else "II"
+	if is_instance_valid(_pause_overlay):
+		_pause_overlay.visible = _paused
 	AudioManager.sfx("button")
 
 # 게임오버 카메라 무빙 동안(결과 오버레이가 아직 안 뜬 창)에 일시정지한 채 재시작/메뉴로 나가면
@@ -196,6 +225,8 @@ func reset_pause() -> void:
 	get_tree().paused = false
 	if _pause_btn != null:
 		_pause_btn.text = "II"
+	if is_instance_valid(_pause_overlay):
+		_pause_overlay.visible = false
 
 # 게임 상태에 따라 일시정지 허용/차단. 차단 시 버튼도 숨겨 레터박스 밑에서 클릭되지 않게 한다.
 # The auto-move toggle rides the same visibility gate: during the win/lose cinematic
@@ -208,6 +239,71 @@ func set_can_pause(v: bool) -> void:
 		_pause_btn.visible = v
 	if _auto_btn != null:
 		_auto_btn.visible = v
+	# Blocking pause while the game is paused would strand a frozen tree with no unpause
+	# button (softlock). Unreachable in practice — a paused game can't reach win/lose —
+	# but reset defensively so the scrim can never linger into the cinematic/result window.
+	if not v and _paused:
+		reset_pause()
+
+# 일시정지 상태 오버레이: 반투명 스크림 + "일시정지" 패널 + "탭하여 계속" 힌트.
+# 트리 최상단(마지막 자식)이라 얼어붙은 코인 FX 위로 덮인다. PROCESS_MODE_ALWAYS +
+# mouse_filter STOP: 멈춘 트리에서도 어디를 탭하든 재개되고, 탭이 보드 제스처로 새지 않는다.
+func _build_pause_overlay() -> void:
+	var overlay := Control.new()
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	overlay.process_mode = Node.PROCESS_MODE_ALWAYS
+	overlay.visible = false
+	overlay.gui_input.connect(_on_pause_overlay_input)
+	add_child(overlay)
+	_pause_overlay = overlay
+
+	var scrim := ColorRect.new()
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scrim.color = Color(0.04, 0.05, 0.08, 0.6)  # 결과 오버레이 딤과 같은 톤, 조금 옅게
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE  # 입력은 부모 overlay가 받아 재개 처리
+	overlay.add_child(scrim)
+
+	var panel_w := 560.0
+	var panel_h := 240.0
+	var panel := Panel.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -panel_w * 0.5
+	panel.offset_top = -panel_h * 0.5
+	panel.offset_right = panel_w * 0.5
+	panel.offset_bottom = panel_h * 0.5
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", _panel_style(Color(0.12, 0.14, 0.20, 0.96), 28, Color(1, 1, 1, 0.12), 3))
+	overlay.add_child(panel)
+
+	var title := _label(GameConfig.TEXT_PAUSED, 64, Color(0.98, 0.99, 0.95))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.position = Vector2(0, 48)
+	title.size = Vector2(panel_w, 84)
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(title)
+
+	var hint := _label(GameConfig.TEXT_TAP_RESUME, 34, Color(0.78, 0.83, 0.90))
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.position = Vector2(0, 148)
+	hint.size = Vector2(panel_w, 48)
+	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(hint)
+
+# 스크림 탭 = 재개. 데스크톱 emulate_touch가 마우스/터치 이벤트를 이중 전달할 수 있어
+# _paused 가드로 두 번째 이벤트(재일시정지)를 무시한다.
+func _on_pause_overlay_input(event: InputEvent) -> void:
+	if not _paused:
+		return
+	var pressed: bool = (event is InputEventScreenTouch and event.pressed) \
+		or (event is InputEventMouseButton and event.pressed)
+	if pressed:
+		_pause_overlay.accept_event()
+		_toggle_pause()
+
+# 일시정지 오버레이 실가시성(셀프테스트 접근자).
+func pause_overlay_visible() -> bool:
+	return is_instance_valid(_pause_overlay) and _pause_overlay.visible
 
 # Flip the semi-auto move mode: update the runtime flag, persist the choice, restyle,
 # and notify GameManager (which releases a running cruise when the toggle turns OFF).
@@ -597,6 +693,7 @@ func _build_result_overlay() -> void:
 	panel.offset_bottom = panel_h * 0.5
 	panel.add_theme_stylebox_override("panel", _panel_style(Color(0.12, 0.14, 0.20, 0.98), 28, Color(1, 1, 1, 0.12), 3))
 	overlay.add_child(panel)
+	_result_panel = panel
 
 	_result_title_label = _label("", 72, Color(0.98, 0.99, 0.95))
 	_result_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -610,19 +707,37 @@ func _build_result_overlay() -> void:
 	_result_summary_label.size = Vector2(panel_w, 60)
 	panel.add_child(_result_summary_label)
 
+	# 패배 사유 한 줄(요약 아래, 버튼 위). 승리/사유 없음이면 숨긴다.
+	_result_detail_label = _label("", 30, Color(0.90, 0.82, 0.78))
+	_result_detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_detail_label.position = Vector2(0, 254)
+	_result_detail_label.size = Vector2(panel_w, 44)
+	_result_detail_label.visible = false
+	panel.add_child(_result_detail_label)
+
 	var btn_w := 560.0
 	var btn_x := (panel_w - btn_w) * 0.5
+	# 승리 + 다음 스테이지 존재 시에만 보이는 1차 CTA(밝은 녹색). show_result가 표시/배치.
+	_result_next_btn = _result_button(GameConfig.TEXT_NEXT_STAGE, Color(0.24, 0.68, 0.40))
+	_result_next_btn.position = Vector2(btn_x, RESULT_BTN_TOP)
+	_result_next_btn.size = Vector2(btn_w, RESULT_BTN_H)
+	_result_next_btn.visible = false
+	_result_next_btn.pressed.connect(func() -> void:
+		AudioManager.sfx("button")
+		next_stage_pressed.emit())
+	panel.add_child(_result_next_btn)
+
 	_result_retry_btn = _result_button("다시 하기", Color(0.28, 0.62, 0.34))
-	_result_retry_btn.position = Vector2(btn_x, 312)
-	_result_retry_btn.size = Vector2(btn_w, 100)
+	_result_retry_btn.position = Vector2(btn_x, RESULT_BTN_TOP)
+	_result_retry_btn.size = Vector2(btn_w, RESULT_BTN_H)
 	_result_retry_btn.pressed.connect(func() -> void:
 		AudioManager.sfx("button")
 		retry_pressed.emit())
 	panel.add_child(_result_retry_btn)
 
 	_result_menu_btn = _result_button("스테이지 선택", Color(0.30, 0.36, 0.52))
-	_result_menu_btn.position = Vector2(btn_x, 428)
-	_result_menu_btn.size = Vector2(btn_w, 100)
+	_result_menu_btn.position = Vector2(btn_x, RESULT_BTN_TOP + RESULT_BTN_STEP)
+	_result_menu_btn.size = Vector2(btn_w, RESULT_BTN_H)
 	_result_menu_btn.pressed.connect(func() -> void:
 		AudioManager.sfx("button")
 		menu_pressed.emit())
@@ -641,7 +756,11 @@ func _result_button(text: String, bg: Color) -> Button:
 	b.add_theme_stylebox_override("focus", _panel_style(bg, 18))
 	return b
 
-func show_result(title: String, color: Color, score: int = -1, coins: int = 0, best: int = 0) -> void:
+# detail: 패배 사유 한 줄(빈 문자열 = 숨김, 승리 경로 기본값).
+# show_next: 승리 + 다음 스테이지가 존재할 때 true — "다음 스테이지" 1차 CTA를 버튼 스택
+# 맨 위에 추가한다(마지막 스테이지/패배에서는 기존 2버튼 배치 그대로).
+func show_result(title: String, color: Color, score: int = -1, coins: int = 0, best: int = 0,
+		detail: String = "", show_next: bool = false) -> void:
 	if score >= 0:
 		_last_result_summary = "거리 %d  ·  코인 %d  ·  최고 %d" % [score, coins, best]
 	else:
@@ -651,8 +770,31 @@ func show_result(title: String, color: Color, score: int = -1, coins: int = 0, b
 		_result_title_label.add_theme_color_override("font_color", color)
 	if is_instance_valid(_result_summary_label):
 		_result_summary_label.text = _last_result_summary
+	if is_instance_valid(_result_detail_label):
+		_result_detail_label.text = detail
+		_result_detail_label.visible = detail != ""
+	_layout_result_buttons(show_next)
 	if is_instance_valid(_result_overlay):
 		_result_overlay.visible = true
+
+# 보이는 버튼(다음?·다시·선택)을 위에서 아래로 쌓고 패널 높이를 스택에 맞춘다.
+func _layout_result_buttons(show_next: bool) -> void:
+	if not (is_instance_valid(_result_next_btn) and is_instance_valid(_result_retry_btn)
+			and is_instance_valid(_result_menu_btn) and is_instance_valid(_result_panel)):
+		return
+	_result_next_btn.visible = show_next
+	var stack: Array = []
+	if show_next:
+		stack.append(_result_next_btn)
+	stack.append(_result_retry_btn)
+	stack.append(_result_menu_btn)
+	var y := RESULT_BTN_TOP
+	for b in stack:
+		(b as Button).position.y = y
+		y += RESULT_BTN_STEP
+	var panel_h := y - RESULT_BTN_STEP + RESULT_BTN_H + RESULT_PANEL_PAD
+	_result_panel.offset_top = -panel_h * 0.5
+	_result_panel.offset_bottom = panel_h * 0.5
 
 func hide_result() -> void:
 	_last_result_summary = ""
@@ -665,9 +807,74 @@ func result_visible() -> bool:
 func result_summary_text() -> String:
 	return _last_result_summary
 
+func result_detail_text() -> String:
+	return _result_detail_label.text if is_instance_valid(_result_detail_label) else ""
+
 # 결과 버튼 접근자(headless 셀프테스트가 pressed 시그널을 직접 쏘아 시그널 배선을 검증).
 func result_retry_button() -> Button:
 	return _result_retry_btn
 
 func result_menu_button() -> Button:
 	return _result_menu_btn
+
+func result_next_button() -> Button:
+	return _result_next_btn
+
+# ── 첫 실행 온보딩 힌트 ─────────────────────────────────────────
+# 스와이프 조작 힌트 + 목표 한 줄. GameManager가 스테이지1 최초 진입에서 show를 부르고,
+# 첫 자발 hop(Player.hopped) 또는 ONBOARD_HINT_SECONDS 타임아웃에 dismiss된다.
+# 계약: 모든 노드 MOUSE_FILTER_IGNORE — 입력을 절대 소비하지 않는다(제스처/버튼 무영향).
+func show_onboarding_hint() -> void:
+	if is_instance_valid(_onboard_root):
+		return
+	_onboard_dismissed = false
+	var root := Control.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+	_onboard_root = root
+
+	# 중앙 아래(액션 밴드 밑, 영웅 카드 위)에 반투명 패널 + 두 줄 텍스트.
+	var panel_w := 640.0
+	var panel_h := 168.0
+	var panel := Panel.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -panel_w * 0.5
+	panel.offset_right = panel_w * 0.5
+	panel.offset_top = 210.0   # 화면 중앙보다 살짝 아래(마차·용사를 가리지 않게)
+	panel.offset_bottom = 210.0 + panel_h
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", _panel_style(Color(0.0, 0.0, 0.0, 0.55), 24, Color(1, 1, 1, 0.14), 2))
+	root.add_child(panel)
+
+	var drag := _label(GameConfig.TEXT_DRAG_HINT, 42, Color(0.98, 0.99, 0.95))
+	drag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	drag.position = Vector2(0, 28)
+	drag.size = Vector2(panel_w, 56)
+	drag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(drag)
+
+	var goal := _label(GameConfig.TEXT_GOAL_HINT, 30, Color(1, 0.9, 0.55))
+	goal.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	goal.position = Vector2(0, 96)
+	goal.size = Vector2(panel_w, 44)
+	goal.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(goal)
+
+	# 타임아웃 자동 해제(첫 hop이 먼저 오면 dismiss가 선행 — 이중 해제는 가드됨).
+	get_tree().create_timer(GameConfig.ONBOARD_HINT_SECONDS).timeout.connect(dismiss_onboarding_hint)
+
+# 짧은 페이드아웃 후 해제. 즉시 "보이지 않음" 상태로 전환(onboarding_visible false) —
+# 트윈은 잔상 처리일 뿐이라 헤드리스/동기 검증이 결정적이다.
+func dismiss_onboarding_hint() -> void:
+	if _onboard_dismissed or not is_instance_valid(_onboard_root):
+		return
+	_onboard_dismissed = true
+	var root := _onboard_root
+	_onboard_root = null
+	var tw := root.create_tween()
+	tw.tween_property(root, "modulate:a", 0.0, 0.35)
+	tw.tween_callback(root.queue_free)
+
+func onboarding_visible() -> bool:
+	return is_instance_valid(_onboard_root) and not _onboard_dismissed

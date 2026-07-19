@@ -60,6 +60,23 @@ created: 2026-06-14
 > 라운드; 샌드박스 arm64에선 spine 2건이 바이너리 부재로 FAIL — x86_64/맥/안드로이드 무관).
 > 계획서: `260719-mockup2-graphics-parity/plan.md`. 캐릭터 HD 픽셀 스프라이트·슬라임 주황 recolor는
 > 아트 트랙(도토) 결정 대기 — 범위 밖.
+>
+> **2026-07-20 업데이트 — UX 개선 4종(일시정지 일관성·패배 사유·다음 스테이지·온보딩)**:
+> ① **일시정지 일관성 패키지** — HUD 코인 비행 FX 레이어(`Hud._fx_layer`)를 `PROCESS_MODE_PAUSABLE`로
+> 내려 일시정지 중 보상 연출(코인 비행·라벨 틱·차임)이 함께 얼어붙고(결과 오버레이·일시정지 버튼은
+> ALWAYS 유지), 처치 콤보 창은 벽시계(`Time.get_ticks_msec`)가 아니라 **게임 시간 누적**
+> (`GameManager._run_time` — pause 중 정지)으로 측정해 긴 일시정지가 콤보를 소멸시키지 않으며,
+> 승/패 스팅(`win`/`lose`)은 8보이스 라운드로빈 **밖의 전용 예약 보이스**로 라우팅해 코인 틱 스팸이
+> 재생 중인 스팅을 끊지 못한다(`AudioManager.STING_EVENTS`, `sfx()` API 하위 호환). 일시정지 시
+> **풀스크린 반투명 스크림 + "일시정지" + "탭하여 계속" 오버레이**(탭 어디든 재개, 보드 제스처 무누수).
+> ② **패배 사유 한 줄**(`GameManager.DamageCause`: 적 습격 `성배가 습격당했습니다` / 익사
+> `용사가 물에 빠져 호위력이 소진됐습니다`)을 패배 결과 패널 요약 아래 표시. ③ 승리 결과에
+> **"다음 스테이지" 1차 CTA**(다음 스테이지 존재 시에만 — 마지막 스테이지는 미표시;
+> `StageState.select(current+1)` 후 `Main.tscn` 재로드 = StageSelect→Main과 동일 경로).
+> ④ **첫 실행 온보딩 힌트**(스테이지1 최초 진입 1회, 세이브 `first_run_done` 플래그) —
+> 드래그 힌트 + "성배마차를 포탈까지 호위하세요", 전 노드 `MOUSE_FILTER_IGNORE`(입력 무소비),
+> 첫 자발 hop 또는 6초 후 페이드, 헤드리스(셀프테스트 e2e)에서는 표시/기록 모두 스킵.
+> 셀프테스트 말미 "260720 UX pass" 섹션 18건 추가.
 
 ## 1. 게임 개요
 
@@ -70,7 +87,7 @@ created: 2026-06-14
 - **클리어**: 성배마차가 끝 행의 **빛나는 포탈**에 도달.
 - **게임오버**: 성배 HP 0.
 - **스코어** = 마차가 전진한 행 수, **BEST** 세션 최고, **코인** = 적 처치 누적.
-  - **코인 획득 연출(2026-07-14)**: 처치 지점(처치 순간 1회 unproject)에서 코인들이 팝 → 우상단 pill로 베지어 아크 비행(캐시워크식). 논리 지급(`_coins`/`SaveManager`)은 처치 즉시 **동기**(치명타 커밋 순서 유지), **HUD 라벨 갱신만 첫 코인 도착 콜백으로 지연** — 그 순간 pill 펀치 + `coin_chime`. 2.0s 내 연속 처치는 차임 피치 반음씩 상승(+7반음 캡, `GameManager.combo_pitch`) + 코인 4→7개 + 콤보 3부터 약한 punch_zoom. 런 종료(`_finalize_run`)/재시작은 라벨 강제 동기화. 상세: [골드 획득 연출 설계](../260714-gold-pickup-fx/design.md).
+  - **코인 획득 연출(2026-07-14)**: 처치 지점(처치 순간 1회 unproject)에서 코인들이 팝 → 우상단 pill로 베지어 아크 비행(캐시워크식). 논리 지급(`_coins`/`SaveManager`)은 처치 즉시 **동기**(치명타 커밋 순서 유지), **HUD 라벨 갱신만 첫 코인 도착 콜백으로 지연** — 그 순간 pill 펀치 + `coin_chime`. 2.0s 내 연속 처치는 차임 피치 반음씩 상승(+7반음 캡, `GameManager.combo_pitch`) + 코인 4→7개 + 콤보 3부터 약한 punch_zoom. 런 종료(`_finalize_run`)/재시작은 라벨 강제 동기화. **(2026-07-20 일시정지 일관성)** 콤보 창은 벽시계가 아니라 **게임 시간**(`GameManager._run_time` — `_process`에서만 누적, pause 중 정지, `combo_after_kill` 순수 헬퍼) 기준이라 긴 일시정지가 콤보를 소멸시키지 않는다. 코인 비행 FX 레이어(`Hud._fx_layer`)는 `PROCESS_MODE_PAUSABLE` — 일시정지 중 코인 비행·라벨 틱·차임이 함께 얼어붙는다. 승/패 스팅은 SFX 풀 밖 전용 예약 보이스(§5 AudioManager)라 코인 틱 스팸에 끊기지 않는다. 상세: [골드 획득 연출 설계](../260714-gold-pickup-fx/design.md).
 - 영웅 로스터: **라비 / 소희 / 아론**. **게임 시작 시 마차 주변 호위는 아무도 없고**, 하단 HUD 영웅 카드를 탭하면 해당 영웅이 **호위 NPC로 소환**된다(다시 탭=거둠). 소환에는 **골드 비용**이 든다 — 라비(용병W) 3 / 소희(용병S) 5 / 아론(용병D) 7. 소환 시 런 코인에서 **즉시 동기 차감**되고, 잔액이 비용 미만이면 거부된다. **카드 활성화(밝음·탭 가능)는 골드 도달 기준(3/5/7)** — 표시 잔액이 비용에 못 미치는 카드는 잠김(딤). **거둠은 환불 없음**(상세는 §시각/HUD 소환 골드 비용). (활성 영웅 교체는 편집 오버레이 제거와 함께 폐기 — 2026-07-09 잔존 배선 `hero_selected`/`Player.rebuild_visual`도 삭제.)
 - 스테이지 10개 — `levels/levels.json`이 단일 진실(브라우저 레벨 에디터 `tools/design-site/levels.html` + 인게임 레벨 에디터 `LevelEditor.tscn`로 편집·생성, [레벨 디자인 툴 설계](../260702-level-design-tool/design.md), [인게임 레벨 에디터 업데이트](../260714-ingame-level-editor-update/design.md), [레벨 디자인 방법론](../260710-level-design-method/design.md)). 실시간 진행(입력 대기 없음).
 
@@ -163,6 +180,7 @@ created: 2026-06-14
 - **게임오버 프레임 가드**(2026-07-03): 패배는 프레임 중간에도 날 수 있다(익사 → `Grail.drain` → `died` → `_on_lose`, 또는 성배 피격 → `died`). 그래서 `GameManager._process`는 상단 1회뿐 아니라 `WaterResolver.update`·`CombatResolver.resolve` **직후에도** `_state != PLAYING`을 재검사해, 같은 프레임의 스폰 tick·전투 resolve·코인 적립이 끝난 게임에서 돌지 않게 막는다(이전엔 그 프레임에 스폰된 적이 `_freeze_actors` 순회 이후 추가돼 얼지 않고 게임오버 화면 위를 돌아다녔다). 사후 입력도 차단: 홉 제스처(`hop_requested`)·호위 소환/해제(`_toggle_escort`)는 `_state == PLAYING`일 때만 수행하며, 키보드 홉은 `_freeze_actors`가 `Player`를 멈춰서 이미 차단된다.
 - **프리즈 상태 정리(2026-07-09, 2026-07-10 보강)**: `_freeze_actors`는 단순 `set_process(false)` 대신 `Grail.freeze()`(무적 깜빡임 정리 — blink로 숨겨진 `_body`를 강제 표시, 안 하면 ~50% 확률로 마차가 투명한 채 결과 화면에 얼어붙음)와 `Player.freeze()`(이동 Run 루프 → Idle 복귀 — 안 하면 결과 화면 내내 제자리 뜀)를 호출한다. `Player.freeze()`는 **진행 중 이동 트윈도 kill한다** — `try_hop` 위치 트윈·`_hop_arc` 아크/스쿼시·`knockback`·`splash_reset` 트윈을 멤버로 들고 있다가 유효한 것을 모두 끊고 모델 포즈(y/scale)를 정착시킨다(안 하면 게임오버 순간 이동 중이던 용사가 결과 화면 위를 계속 미끄러지거나 스쿼시가 찌그러진 채 남음). 승리(`reached_goal`)/드레인 패배/치명타 패배 세 경로 모두 `_on_win`/`_on_lose` → `_freeze_actors`를 지나므로 공통 커버.
 - **일시정지 입력 가드(2026-07-09)**: `Hud`는 `PROCESS_MODE_ALWAYS`라 pause 중에도 버튼이 눌린다 — 영웅 카드 탭을 스와이프와 동일하게 `_paused`로 게이트하고, `GameManager._toggle_escort`도 `get_tree().paused`면 무시한다(멈춘 화면 위 소환/SFX/펀치줌 방지).
+- **일시정지 상태 오버레이(2026-07-20)**: 일시정지는 이제 글리프 교체만이 아니라 **풀스크린 반투명 스크림 + "일시정지" 패널 + "탭하여 계속" 힌트**(`Hud._build_pause_overlay`, 트리 최상단 = 얼어붙은 코인 FX 위)를 띄운다. `PROCESS_MODE_ALWAYS` + `mouse_filter STOP`이라 멈춘 트리에서 어디를 탭해도 기존 `_toggle_pause`로 재개되고 탭이 보드 제스처로 새지 않는다. 재개·재시작(`reset_pause`)에서 숨고, `set_can_pause(false)`(승/패 시네마틱 창)는 방어적으로 `reset_pause`를 불러 멈춘 트리가 고립(스크림 잔존 소프트락)될 수 없다. 코인 비행 FX 레이어는 `PROCESS_MODE_PAUSABLE`이라 멈춘 화면 위에서 보상 연출이 재생되지 않는다(§1 코인 획득 연출).
 
 ## 5. 씬 / 스크립트 구조
 
@@ -178,15 +196,15 @@ Game/
   bin/                   # (신규) spine-godot GDExtension 4.2 (플랫폼별 바이너리, LFS. Android용 .so는 APK에 자동 번들)
   assets/onigirl/        # (신규) ONIGIRL00 반입 어셋 라이브러리 — Spine 4.2.43 캐릭터 12종(적 11+플레이어)+UI 일러스트+WAV. spskel/spatlas/spjson 규약·라이선스 주의는 assets/onigirl/README.md
   scripts/
-    SaveManager.gd       # (신규) autoload: user://save.json 영속화(BEST·누적코인·영웅레벨·활성영웅·해금스테이지·사운드설정)
+    SaveManager.gd       # (신규) autoload: user://save.json 영속화(BEST·누적코인·영웅레벨·활성영웅·해금스테이지·사운드설정·first_run_done 온보딩 1회 게이트)
     StageState.gd        # (신규) autoload: 선택 스테이지 + 난이도(스폰간격/동시적수/강적비율/적속도/파괴다리). res://levels/levels.json 로드·검증(int 정규화), 플레이어 빌드에서는 인게임 에디터 저장본 user://levels_custom.json 유효 시 우선 사용(헤드리스 테스트는 사용자 저장본 무시), 스키마 불량 시 FALLBACK_STAGES(3레벨)로 통째 폴백. 보드 밴드는 고정이나 스테이지별 broken_bridges로 다리 파괴 레이아웃이 변동
-    AudioManager.gd      # (신규) autoload: BGM 1채널(루프) + SFX 폴리포니 풀. 논리 이벤트명→파일. 헤드리스에서 안전(no-op)
+    AudioManager.gd      # (신규) autoload: BGM 1채널(루프) + SFX 폴리포니 풀(8보이스) + 승/패 스팅 전용 예약 보이스(STING_EVENTS — 라운드로빈 밖이라 코인 틱 스팸에 안 끊김). 논리 이벤트명→파일. 헤드리스에서 안전(no-op)
     MenuUI.gd            # (신규) Title/StageSelect 공용 스타일 헬퍼(라운드 패널/아웃라인 텍스트/그라데이션 배경)
     TitleScreen.gd       # 타이틀(게임명 + START → StageSelect + 사운드 토글). 로비 BGM, MenuUI 톤
     StageSelect.gd       # 스테이지 카드 N장 2열 그리드(행 높이는 레벨 수에 적응, SaveManager 해금 상태로 잠금/해제) → StageState.select() 후 Main.tscn
     LevelEditor.gd       # 인게임 레벨 에디터. StageState.editable_data/replace_levels 기반으로 levels 스키마 6키를 편집, Undo/Redo, 레벨1 핀 가드, 저장(user://levels_custom.json), 선택 레벨 플레이테스트, JSON 클립보드 복사
     LevelBoardPreview.gd # LevelEditor용 19×30 보드 미리보기(강/길/잔디/다리/파괴다리/출발/포탈)
-    GameManager.gd       # 상태(Playing/Win/Lose), 스테이지 난이도 적용, 적/통나무 스폰, 물 판정, HP/스코어/코인, 호위 NPC 소환/해제(_toggle_escort/_summon_escort/_dismiss_escort), 활성 영웅 교체(편집), 사운드·세이브 훅, 재시작
+    GameManager.gd       # 상태(Playing/Win/Lose), 스테이지 난이도 적용, 적/통나무 스폰, 물 판정, HP/스코어/코인, 호위 NPC 소환/해제(_toggle_escort/_summon_escort/_dismiss_escort), 활성 영웅 교체(편집), 사운드·세이브 훅, 재시작, 패배 사유 기록(DamageCause: 적 습격/익사 → 결과 사유 한 줄), 게임시간 콤보 창(_run_time/combo_after_kill), 다음 스테이지 전환(next_stage_pressed → select+씬 재로드), 온보딩 게이트(should_show_onboarding — 헤드리스 제외)
     GridUtil.gd          # 그리드↔월드 변환, 경계
     LaneConfig.gd        # (신규) 레인 타입(잔디/강/길) 결정론 배치, 다리/익사/통나무 파라미터, 지상 적 강 우회 경로(river_between/ground_step)
     Board.gd             # (신규) 레인 타일(머티리얼별 MultiMesh 배칭, 잔디/흙길=솟은·함몰 박스, 강=흐르는 물 셰이더) + 다리 + 가장자리 소품(나무/덤불/바위/그루터기/상자/배럴/통나무더미) + 꽃 + 랜드마크(집/대장간/상점/울타리) + 계단·블록·파티클 포탈
@@ -198,15 +216,16 @@ Game/
     Grail.gd             # 연속 전진, HP, 무적, Win/Death 신호 — 비주얼은 성배마차(몸체+캐노피+바퀴+발광 성배)만. 호위 동행은 Grail이 만들지 않고, GameManager가 카드 소환 시 마차에 attach(상시 동행 아님)
     Player.gd            # 4방향 grid hop(키 입력 트리거), 넉백 충돌, 통나무 탑승(ride)/익사 복귀(splash_reset), 익사 중 hop 잠금(set_swimming — 자발 hop 진입만, _hop_voluntary로 강제 이동과 구분), 종료 프리즈(freeze — Run→Idle 정리 + 이동 트윈 kill). 메시=주인공 Healer 01.glb(pivot, yaw 회전으로 4방향 향함 + Idle 루프/hop 시 Run 클립 재생·정지 시 Idle 복귀), 폴백=흰머리 기사 4방향 빌보드 스프라이트(gen/hero/)→영웅 glb
     Enemy.gd             # 연속 직각 그리드 추적(스테이지 속도배수, 지상=LaneConfig.ground_step로 강은 다리 우회 / 박쥐=_flying 물 위 직진+부양), 충돌 판정(1칸 넉백 — 지상 적은 익사 칸으로 안 밀리고, 취소 시 점유 셀로 스냅). 메시=일반몹→스프라이트 4종 랜덤(고블린 `gen/goblin/`은 higgsfield 생성 로우폴리 3D를 게임 카메라 부감(~35°) 각도로 렌더한 빌보드 시트, 2×2 호흡 idle, 진행 x부호로 `flip_h`) / 강한적→Boogeyman glb(스프라이트 폴백은 bat 제외 — 지상 계약 유지), 폴백=프리미티브
-    Hud.gd               # 목업 HUD: 상단(Guardian/HP바/스코어/BEST/코인) + 하단 영웅카드(포트레이트 `assets/portraits/<id>.png`(higgsfield 생성 로우폴리 카드아트)·없으면 역할아이콘 폴백, 탭=호위 NPC 소환/해제(일시정지 중 무시), 카드에 소환/호위 중 표식 + 골드 비용 배지(코인 아이콘+가격, 포트레이트 우하단 — 카드 비활성 딤 상태에서도 표시) → hero_summon_toggled) + 스와이프/드래그 + 코인 획득 연출(play_coin_burst 베지어 코인 플라이/punch_coin_pill/show_coin_float_text, _fx_layer 최상단). OS 이모지→노드 아이콘(Polygon2D 검/하트/지팡이, 드로운 금화). (편집 패널·hero_selected는 제거됨)
+    Hud.gd               # 목업 HUD: 상단(Guardian/HP바/스코어/BEST/코인) + 하단 영웅카드(포트레이트 `assets/portraits/<id>.png`(higgsfield 생성 로우폴리 카드아트)·없으면 역할아이콘 폴백, 탭=호위 NPC 소환/해제(일시정지 중 무시), 카드에 소환/호위 중 표식 + 골드 비용 배지(코인 아이콘+가격, 포트레이트 우하단 — 카드 비활성 딤 상태에서도 표시) → hero_summon_toggled) + 스와이프/드래그 + 코인 획득 연출(play_coin_burst 베지어 코인 플라이/punch_coin_pill/show_coin_float_text — _fx_layer는 PROCESS_MODE_PAUSABLE, 일시정지 시 동결) + 일시정지 상태 오버레이(스크림+"일시정지"+"탭하여 계속", 탭=재개) + 결과 패널 패배 사유 한 줄·"다음 스테이지" 버튼(동적 버튼 스택) + 첫 실행 온보딩 힌트(show/dismiss_onboarding_hint, 전 노드 MOUSE_FILTER_IGNORE). OS 이모지→노드 아이콘(Polygon2D 검/하트/지팡이, 드로운 금화). (편집 패널·hero_selected는 제거됨)
     WindowFit.gd         # autoload: 데스크톱 창을 9:16으로 리사이즈(모바일/헤드리스 비활성)
-    LogicTests.gd        # GridUtil + LaneConfig(강 우회 ground_step 포함) + Log/강 + 적·기사 스프라이트 + 슬라임 glb(로드·텍스처 계약) + 물셰이더/MoveGuide + 로스터(+소환 비용 [3,5,7]·apply_summon_cost 게이트)/보드해시/HUD카드/결과 오버레이(+일시정지 카드 탭 게이트) + 코어 전투/성배 피해(치명타 콜백 순서·치명 후 루프 중단)/익사 라이브 경로(공중 잠금·착지부터 드레인·캐리어 해제/자력 탈출·swimming 잠금·넉백 물 가드(점유 셀 스냅)·프리즈 정리+트윈 kill) + 세이브 병합 + 레벨 검증자/스폰 물 리젝트 + Spine 확장/스켈레톤 로드 + 코인 획득 연출(combo_pitch 순수 헬퍼·버스트 수명·라벨 지연/finalize 동기화) 헤드리스 셀프테스트, Tests.tscn으로 실행(전체 PASS 게이트)
+    LogicTests.gd        # GridUtil + LaneConfig(강 우회 ground_step 포함) + Log/강 + 적·기사 스프라이트 + 슬라임 glb(로드·텍스처 계약) + 물셰이더/MoveGuide + 로스터(+소환 비용 [3,5,7]·apply_summon_cost 게이트)/보드해시/HUD카드/결과 오버레이(+일시정지 카드 탭 게이트) + 코어 전투/성배 피해(치명타 콜백 순서·치명 후 루프 중단)/익사 라이브 경로(공중 잠금·착지부터 드레인·캐리어 해제/자력 탈출·swimming 잠금·넉백 물 가드(점유 셀 스냅)·프리즈 정리+트윈 kill) + 세이브 병합 + 레벨 검증자/스폰 물 리젝트 + Spine 확장/스켈레톤 로드 + 코인 획득 연출(combo_pitch 순수 헬퍼·버스트 수명·라벨 지연/finalize 동기화) + 260720 UX(FX 레이어 pausable·일시정지 오버레이 수명·게임시간 콤보·스팅 예약 보이스·패배 사유·다음 스테이지 버튼·first_run/온보딩 게이트) 헤드리스 셀프테스트, Tests.tscn으로 실행(전체 PASS 게이트)
 ```
 
 - **autoload 4종**(project.godot 순서): `SaveManager` → `StageState` → `AudioManager` → `WindowFit`. SaveManager를 먼저 둬 AudioManager가 사운드 설정을 읽을 수 있게 한다.
 - **스크래치 폴더 주의**: `Game/scripts/newexperment/`는 2D 에셋 실험용으로 `.gitignore` 처리(게임이 쓰는 오디오는 `Game/audio/`로 편입). 루트 스크린샷도 ignore.
 
-- 화면 흐름: `Title` → `Stage Select`(스테이지 10 — levels.json) → `Play` → **결과 오버레이**(승=`도착!`/패=`임무 실패`, `GameConfig.TEXT_RESULT_*`)에서 **다시 하기**(같은 판 in-place 재시작 `GameManager._restart`) 또는 **스테이지 선택**(`StageSelect.tscn` 복귀). 결과 오버레이는 `Hud`가 코드-빌드하는 풀스크린 딤 배경(`mouse_filter STOP` — 탭이 보드 제스처로 새지 않음) + 중앙 패널(타이틀·요약·버튼 2개, `process_mode ALWAYS`)이며, 버튼이 `retry_pressed`/`menu_pressed`를 emit해 `GameManager`(`:51-52` 연결)로 이어진다. `show_result`가 오버레이를 채우고 표시, `hide_result`가 숨기며 `result_visible`이 실가시성을 반환한다(2026-07-03 구현 — 이전엔 `show_result`가 요약 문자열만 저장하고 `result_visible`이 `false` 하드코딩이라 게임오버가 막다른 길이었다). 시작 씬은 `res://Title.tscn`이며, 화면 스크립트는 씬에 UI 자식을 저장하지 않고 `_Ready()`에서 코드로 빌드한다. 메뉴 화면(`Title`/`StageSelect`)은 `Hud`와 동일하게 `CanvasLayer` 루트 아래 중앙 정렬 `Control` 자식을 둔다.
+- 화면 흐름: `Title` → `Stage Select`(스테이지 10 — levels.json) → `Play` → **결과 오버레이**(승=`도착!`/패=`임무 실패`, `GameConfig.TEXT_RESULT_*`)에서 **다시 하기**(같은 판 in-place 재시작 `GameManager._restart`) 또는 **스테이지 선택**(`StageSelect.tscn` 복귀). 결과 오버레이는 `Hud`가 코드-빌드하는 풀스크린 딤 배경(`mouse_filter STOP` — 탭이 보드 제스처로 새지 않음) + 중앙 패널(타이틀·요약·버튼, `process_mode ALWAYS`)이며, 버튼이 `retry_pressed`/`menu_pressed`를 emit해 `GameManager`(`:51-52` 연결)로 이어진다. `show_result`가 오버레이를 채우고 표시, `hide_result`가 숨기며 `result_visible`이 실가시성을 반환한다(2026-07-03 구현 — 이전엔 `show_result`가 요약 문자열만 저장하고 `result_visible`이 `false` 하드코딩이라 게임오버가 막다른 길이었다). **(2026-07-20)** 패배 시 요약 아래 **사유 한 줄**(`result_detail_text` — 적 습격/익사, `GameManager.defeat_cause_text(_last_damage_cause)` 선택; 승리는 미표시)이 붙고, 승리 시 다음 스테이지가 존재하면(마지막 스테이지 제외, `has_next_stage`) 버튼 스택 맨 위에 **"다음 스테이지"** 1차 CTA가 추가된다 — `next_stage_pressed` → `StageState.select(current+1)` 후 `Main.tscn` 재로드(StageSelect→Main과 동일 경로; in-place `_restart`는 스테이지별 파괴 다리 보드를 재구성하지 못하므로 씬 재로드가 정본). 버튼 스택은 `show_result`가 동적 배치(2버튼=기존 패널 560 지오메트리 유지, 3버튼=676). 시작 씬은 `res://Title.tscn`이며, 화면 스크립트는 씬에 UI 자식을 저장하지 않고 `_Ready()`에서 코드로 빌드한다. 메뉴 화면(`Title`/`StageSelect`)은 `Hud`와 동일하게 `CanvasLayer` 루트 아래 중앙 정렬 `Control` 자식을 둔다.
+- **첫 실행 온보딩 힌트(2026-07-20)**: 스테이지1 **최초 진입 1회**(세이브 `first_run_done` 게이트 — 표시 즉시 `mark_first_run_done`으로 기록해 앱이 중간에 죽어도 재노출 없음), `드래그해서 이동` + `성배마차를 포탈까지 호위하세요` 반투명 패널(`Hud.show_onboarding_hint`). **전 노드 `MOUSE_FILTER_IGNORE`** — 입력을 절대 소비하지 않는다(제스처/버튼 무영향). 해제는 첫 자발 hop(`Player.hopped` one-shot) 또는 `ONBOARD_HINT_SECONDS`(6s) 타임아웃의 짧은 페이드(가시성은 즉시 꺼져 검증 결정적), 재시작도 즉시 해제. **헤드리스에서는 표시/기록 모두 스킵**(`GameManager.should_show_onboarding` 순수 게이트) — e2e 셀프테스트가 라이브 세이브로 `Main.tscn`을 부팅해도 오버레이·디스크 쓰기가 없어 결정성이 유지된다.
 - 적 스폰: 성배(마차)에서 최소 10칸(링 10~16칸) 떨어진 주위 그리드 레인에 스냅해 생성. **강(물) 행은 리젝트**(2026-07-03 — 물에서 출발한 지상 적은 `ground_step`의 도하 금지 가드를 우회해 물을 걸어 건너던 버그 방지, 폴백도 비-물 행으로 스캔). 동시 적 수는 `GameManager`가 제한하고, 기본 스폰 간격은 2.5초로 둔다.
 - 입력: Godot `InputMap`에 `move_left/right/up/down`(WASD + 방향키) 정의 → **누름 이벤트로 1타일 hop 트리거**(이동 중에는 입력 버퍼/무시 처리). 모바일은 HUD의 **스와이프/드래그**(짧은 드래그=탭=전진, 긴 드래그=해당 방향)가 같은 4방향 hop을 발생. 화면형 가상 d-pad는 목업 HUD(영웅 카드)와 겹쳐 제거.
 

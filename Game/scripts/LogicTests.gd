@@ -1292,6 +1292,266 @@ func _ready() -> void:
 	await get_tree().create_timer(0.1).timeout
 	AudioManager._muted = e2e_prev_mute
 
+	# ══ 260720 UX pass: pause consistency · defeat cause · next stage · onboarding ══
+	# Final appended section — everything above runs unchanged first.
+
+	# (1a) FX layer pausable: the Hud stays ALWAYS (pause button + result overlay must
+	# work on a paused tree) but the coin-fly FX container is PAUSABLE, so bursts,
+	# label-tick callbacks, and the chime freeze with the game instead of playing on.
+	var ux_hud := Hud.new()
+	add_child(ux_hud)
+	_check("fx-layer-pausable",
+		ux_hud.process_mode == Node.PROCESS_MODE_ALWAYS
+		and ux_hud._fx_layer.process_mode == Node.PROCESS_MODE_PAUSABLE
+		and ux_hud._result_overlay.process_mode == Node.PROCESS_MODE_ALWAYS)
+
+	# (1d) Pause overlay: the real toggle path shows the scrim and pauses the tree;
+	# a second toggle (the tap-to-resume wiring) hides it and unpauses.
+	var ux_prev_mute := AudioManager.is_muted()
+	AudioManager._muted = true  # _toggle_pause plays the button SFX — keep the selftest silent
+	ux_hud._toggle_pause()
+	var ux_pause_shown: bool = ux_hud.pause_overlay_visible() and get_tree().paused
+	ux_hud._toggle_pause()
+	_check("pause-overlay-toggles",
+		ux_pause_shown and not ux_hud.pause_overlay_visible() and not get_tree().paused)
+	# reset_pause (restart / scene-change path) force-hides the scrim.
+	ux_hud._toggle_pause()
+	ux_hud.reset_pause()
+	_check("pause-overlay-reset-hides",
+		not ux_hud.pause_overlay_visible() and not get_tree().paused)
+	# set_can_pause(false) (game-end/cinematic window) can never strand a paused scrim:
+	# it resets pause state so the frozen tree always has a way out.
+	ux_hud._toggle_pause()
+	ux_hud.set_can_pause(false)
+	var ux_pause_gate: bool = not ux_hud.pause_overlay_visible() and not get_tree().paused
+	ux_hud.set_can_pause(true)
+	_check("pause-overlay-cinematic-guard", ux_pause_gate)
+
+	# (1b) Combo window on GAME time. Pure helper: window edge is inclusive.
+	var ux_gm_script: Variant = load("res://scripts/GameManager.gd")
+	_check("coin-combo-window-helper",
+		ux_gm_script.combo_after_kill(4, 10.0, 10.0 + GameConfig.COIN_FX_COMBO_WINDOW) == 5
+		and ux_gm_script.combo_after_kill(4, 10.0, 10.0 + GameConfig.COIN_FX_COMBO_WINDOW + 0.01) == 0)
+	# Live path on a bare GameManager (never in the tree — _ready doesn't run) with
+	# _run_time driven by hand. Wall-clock time between these synchronous calls is ~0ms,
+	# so the expiry below can ONLY come from the game-time window — a Time.get_ticks_msec
+	# implementation would see Δwall≈0, keep the combo, and FAIL (mutation guard).
+	var ux_gm: Node = ux_gm_script.new()
+	var ux_coins_mem: int = SaveManager.get_total_coins()
+	ux_gm._run_time = 10.0
+	ux_gm._award_coin(Vector3.ZERO)  # first kill: combo 0
+	var ux_combo0: bool = ux_gm._coin_combo == 0
+	# Simulated pause between kills: any amount of wall time may pass while game time
+	# stands still — the combo survives because only +0.5s of GAME time elapsed.
+	ux_gm._run_time = 10.5
+	ux_gm._award_coin(Vector3.ZERO)
+	_check("coin-combo-survives-pause", ux_combo0 and ux_gm._coin_combo == 1)
+	ux_gm._run_time = 20.0  # +9.5s game time (Δwall still ~0) -> window expired
+	ux_gm._award_coin(Vector3.ZERO)
+	_check("coin-combo-expires-by-game-time", ux_gm._coin_combo == 0)
+	ux_gm.free()
+	SaveManager.add_coins(ux_coins_mem - SaveManager.get_total_coins())  # roll back the 3 test coins (memory only)
+
+	# (1c) Sting reserved voice: win/lose route to a dedicated player OUTSIDE the 8-voice
+	# round-robin pool, so coin-tick spam can never evict a playing sting. Structural
+	# check (headless audio playback is a safe no-op): the sting player keeps its stream
+	# while 20 ticks cycle the pool twice+, and no pool voice ever carries the sting stream.
+	AudioManager._muted = false  # sfx() early-returns when muted — the routing must actually run
+	AudioManager.sfx("win")
+	var ux_sting_stream: AudioStream = AudioManager._sting_player.stream
+	var ux_sting_set: bool = ux_sting_stream != null
+	for _uxt in range(20):
+		AudioManager.sfx("coin_tick", 0.0, 1.0, GameConfig.COIN_FX_TICK_DB)
+	var ux_pool_clean := true
+	for ux_pv in AudioManager._sfx_pool:
+		if ux_pv.stream == ux_sting_stream:
+			ux_pool_clean = false
+	_check("sting-survives-tick-spam",
+		ux_sting_set and AudioManager._sting_player.stream == ux_sting_stream
+		and ux_pool_clean and not AudioManager._sfx_pool.has(AudioManager._sting_player))
+	AudioManager.sfx("lose")  # the other sting event shares the same reserved voice
+	_check("sting-routes-lose",
+		AudioManager._sting_player.stream != null
+		and AudioManager._sting_player.stream != ux_sting_stream)
+	# Silence + drop the touched streams so nothing is held at exit (audio-leak warning guard).
+	AudioManager._sting_player.stop()
+	AudioManager._sting_player.stream = null
+	for ux_pv2 in AudioManager._sfx_pool:
+		ux_pv2.stop()
+		ux_pv2.stream = null
+	AudioManager._muted = true  # silent again for the rest of the section
+
+	# (2) Defeat cause: pure string selection + result-panel detail line.
+	_check("defeat-cause-strings",
+		ux_gm_script.defeat_cause_text(ux_gm_script.DamageCause.ENEMY_HIT) == GameConfig.TEXT_LOSE_CAUSE_ENEMY
+		and ux_gm_script.defeat_cause_text(ux_gm_script.DamageCause.DROWN_DRAIN) == GameConfig.TEXT_LOSE_CAUSE_DROWN
+		and ux_gm_script.defeat_cause_text(ux_gm_script.DamageCause.NONE) == "")
+	ux_hud.show_result("임무 실패", Color(1, 0.24, 0), 3, 1, 9, GameConfig.TEXT_LOSE_CAUSE_DROWN)
+	_check("result-detail-line-on-lose",
+		ux_hud.result_detail_text() == GameConfig.TEXT_LOSE_CAUSE_DROWN
+		and ux_hud._result_detail_label.visible)
+	ux_hud.show_result("도착!", Color(0.3, 0.8, 0.3), 7, 3, 9)  # win path: no detail line
+	_check("result-detail-hidden-on-win", not ux_hud._result_detail_label.visible)
+
+	# (3) "다음 스테이지" on the win panel: shown when a next stage exists, absent on the
+	# last stage; the primary CTA tops the stack and pushes retry/menu down (and back up).
+	_check("next-stage-gate-static",
+		ux_gm_script.has_next_stage(0, 10) and not ux_gm_script.has_next_stage(9, 10)
+		and not ux_gm_script.has_next_stage(0, 1))
+	var ux_next_fired := {"n": 0}
+	ux_hud.next_stage_pressed.connect(func() -> void: ux_next_fired["n"] += 1)
+	ux_hud.show_result("도착!", Color(0.3, 0.8, 0.3), 7, 3, 9, "", true)
+	var ux_next_shown: bool = ux_hud.result_next_button().visible \
+		and is_equal_approx(ux_hud.result_next_button().position.y, Hud.RESULT_BTN_TOP) \
+		and is_equal_approx(ux_hud.result_retry_button().position.y, Hud.RESULT_BTN_TOP + Hud.RESULT_BTN_STEP)
+	ux_hud.result_next_button().emit_signal("pressed")  # muted — button SFX silent
+	_check("result-next-btn-on-win", ux_next_shown and ux_next_fired["n"] == 1)
+	ux_hud.show_result("도착!", Color(0.3, 0.8, 0.3), 7, 3, 9, "", false)  # last stage: omitted
+	_check("result-next-btn-absent-on-last",
+		not ux_hud.result_next_button().visible
+		and is_equal_approx(ux_hud.result_retry_button().position.y, Hud.RESULT_BTN_TOP))
+	ux_hud.hide_result()
+
+	# (4) First-run onboarding: save-schema typing, accessors, gating statics, overlay contract.
+	_check("first-run-flag-schema",
+		SaveManager._data.has("first_run_done")
+		and SaveManager.merged_with_defaults({"first_run_done": false}, {"first_run_done": true})["first_run_done"] == true
+		and SaveManager.merged_with_defaults({"first_run_done": false}, {"first_run_done": "yes"})["first_run_done"] == false)
+	var ux_first_prev = SaveManager._data["first_run_done"]
+	SaveManager._data["first_run_done"] = true
+	var ux_first_true: bool = SaveManager.is_first_run_done()
+	SaveManager._data["first_run_done"] = false  # left false on purpose: the boot below must NOT flip it
+	_check("first-run-accessor", ux_first_true and not SaveManager.is_first_run_done())
+	_check("onboarding-gate-static",
+		ux_gm_script.should_show_onboarding(0, false, false)
+		and not ux_gm_script.should_show_onboarding(1, false, false)
+		and not ux_gm_script.should_show_onboarding(0, true, false)
+		and not ux_gm_script.should_show_onboarding(0, false, true))
+	# Overlay contract: visible after show, EVERY control ignores mouse input, repeat-show
+	# is a no-op, dismiss flips visibility immediately (fade is cosmetic) and is idempotent.
+	ux_hud.show_onboarding_hint()
+	var ux_ob_root: Control = ux_hud._onboard_root
+	var ux_ob_ignores := true
+	var ux_ob_stack: Array = [ux_ob_root]
+	while not ux_ob_stack.is_empty():
+		var ux_ob_n: Node = ux_ob_stack.pop_back()
+		if ux_ob_n is Control and (ux_ob_n as Control).mouse_filter != Control.MOUSE_FILTER_IGNORE:
+			ux_ob_ignores = false
+		ux_ob_stack.append_array(ux_ob_n.get_children())
+	ux_hud.show_onboarding_hint()  # second call must not duplicate the overlay
+	var ux_ob_single: bool = ux_hud._onboard_root == ux_ob_root
+	_check("onboarding-overlay-ignores-input",
+		ux_hud.onboarding_visible() and ux_ob_ignores and ux_ob_single)
+	ux_hud.dismiss_onboarding_hint()
+	ux_hud.dismiss_onboarding_hint()  # double dismiss must be safe
+	_check("onboarding-dismiss-immediate", not ux_hud.onboarding_visible())
+	ux_hud.free()
+
+	# Live boot: a headless Main.tscn boot must neither show the onboarding overlay nor
+	# write the first_run flag (keeps THESE e2e boots deterministic on a live save), the
+	# defeat causes must record on the real callbacks, and the game-time clock must tick.
+	var ux_stage_prev: int = StageState.current
+	StageState.current = 0
+	var ux_main: Node = (load("res://Main.tscn") as PackedScene).instantiate()
+	add_child(ux_main)
+	await get_tree().process_frame  # GameManager._ready (incl. _maybe_show_onboarding)
+	var ux_main_hud: Hud = ux_main._hud
+	_check("onboarding-headless-gated",
+		not ux_main_hud.onboarding_visible()
+		and SaveManager._data["first_run_done"] == false)
+	ux_main._on_grail_damaged()
+	var ux_cause_enemy: bool = ux_main._last_damage_cause == ux_gm_script.DamageCause.ENEMY_HIT
+	ux_main._drown_player(6, 0.0)  # zero delta: records the cause without draining HP
+	_check("defeat-cause-recorded-live",
+		ux_cause_enemy and ux_main._last_damage_cause == ux_gm_script.DamageCause.DROWN_DRAIN)
+	var ux_rt0: float = ux_main._run_time
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check("run-time-advances", ux_main._run_time > ux_rt0)
+	ux_main.free()
+	AudioManager.stop_bgm()  # this boot restarted the gameplay BGM — same release dance as above
+	AudioManager._bgm_player.stream = null
+	await get_tree().create_timer(0.1).timeout
+	SaveManager._data["first_run_done"] = ux_first_prev
+	StageState.current = ux_stage_prev
+	AudioManager._muted = ux_prev_mute
+
+	# --- level editor P1 (260720) ---
+	# 레벨 에디터 P1 수정 가드(로직 레벨 — 에디터 UI 씬 부팅 없음).
+	var lep_le := load("res://scripts/LevelEditor.gd")
+	var lep_levels_before: Array = StageState.editable_data()["levels"].duplicate(true)
+	var lep_stage_before: int = StageState.current
+	var lep_had_custom := FileAccess.file_exists(StageState.CUSTOM_LEVELS_PATH)
+	# 1) 헤드리스 영속 가드: persist=true여도 user:// 파일 상태를 바꾸지 않고,
+	#    커스텀 활성으로 표시하지도 않는다(읽기 가드와 모순 없는 상태 쌍).
+	var lep_err := StageState.replace_levels(lep_levels_before.duplicate(true), true)
+	_check("leveleditor-headless-persist-guard",
+		lep_err == ""
+		and FileAccess.file_exists(StageState.CUSTOM_LEVELS_PATH) == lep_had_custom
+		and not StageState.is_custom_active())
+	StageState.clear_custom_levels()  # 헤드리스: 파일 삭제 없이 reload만 수행해야 한다
+	_check("leveleditor-headless-clear-guard",
+		FileAccess.file_exists(StageState.CUSTOM_LEVELS_PATH) == lep_had_custom)
+	# 2) 영속 스냅샷 복원(기본값 복원 undo 경로): active 스냅샷을 되돌리면 in-memory
+	#    레벨이 스냅샷 내용으로 복원된다(헤드리스에선 파일 없이 상태만).
+	var lep_mod: Array = lep_levels_before.duplicate(true)
+	lep_mod[1]["name"] = "복원 검증"
+	var lep_restore_err: String = StageState.restore_persist_snapshot({"active": true, "levels": lep_mod})
+	_check("leveleditor-undo-restores-persist-state",
+		lep_restore_err == "" and StageState.stage_name(1) == "복원 검증"
+		and FileAccess.file_exists(StageState.CUSTOM_LEVELS_PATH) == lep_had_custom)
+	StageState.reload_levels()
+	# 3) undo 엔트리 규약: 영속 상태를 나르는 엔트리의 역방향 엔트리만 현재 영속
+	#    상태를 나른다(undo↔redo 대칭) — 일반 엔트리는 데이터만.
+	var lep_plain: Dictionary = lep_le.make_undo_entry("{\"a\":1}")
+	var lep_pentry: Dictionary = lep_le.make_undo_entry("{\"a\":1}", {"active": false, "levels": []})
+	var lep_inv_plain: Dictionary = lep_le.inverse_undo_entry(lep_plain, "{\"b\":2}", {"active": true, "levels": []})
+	var lep_inv_persist: Dictionary = lep_le.inverse_undo_entry(lep_pentry, "{\"b\":2}", {"active": true, "levels": []})
+	_check("leveleditor-undo-entry-inverse",
+		lep_plain["persist"] == null and lep_inv_plain["persist"] == null
+		and lep_pentry["persist"] != null and lep_inv_persist["persist"] != null
+		and bool(lep_inv_persist["persist"]["active"]))
+	# 4) 슬라이더 코얼레싱 정책: 드래그 밖 즉시 push / 드래그 첫 틱 스냅샷 push /
+	#    이후 틱 push 없음(제스처당 undo 1엔트리 — 히스토리 증발 방지).
+	_check("leveleditor-slider-undo-coalesce",
+		lep_le.slider_undo_action(false, false) == "push_now"
+		and lep_le.slider_undo_action(true, true) == "push_snapshot"
+		and lep_le.slider_undo_action(true, false) == "skip")
+	# 5) 플레이테스트 샌드박스: 종료 시 선택/소스/세이브(코인·BEST·해금) 원상 복원 —
+	#    초안 플레이가 진행도를 쓰거나 스테이지 잠금을 우회하지 못한다.
+	var lep_draft: Array = lep_levels_before.duplicate(true)
+	lep_draft[1]["name"] = "초안 프리뷰"
+	var lep_save_json := JSON.stringify(SaveManager._data)
+	var lep_src_before := StageState.source_label()
+	StageState.current = 0
+	var lep_begin_err := StageState.begin_editor_playtest(lep_draft, 1)
+	var lep_in_playtest: bool = StageState.is_editor_playtest() and StageState.current == 1 and StageState.stage_name(1) == "초안 프리뷰"
+	SaveManager.add_coins(7)
+	SaveManager._data["best_score"] = int(SaveManager._data["best_score"]) + 999
+	StageState.end_editor_playtest()
+	_check("leveleditor-playtest-sandbox-restores",
+		lep_begin_err == "" and lep_in_playtest
+		and not StageState.is_editor_playtest()
+		and StageState.current == 0
+		and StageState.stage_name(1) != "초안 프리뷰"
+		and StageState.source_label() == lep_src_before
+		and JSON.stringify(SaveManager._data) == lep_save_json)
+	# 6) 초안 스태시 왕복: 1회 회수(pop) 후에는 비어 있다.
+	StageState.stash_editor_draft({"version": 1, "levels": lep_draft}, 1)
+	var lep_taken := StageState.take_editor_draft()
+	_check("leveleditor-draft-stash-roundtrip",
+		not lep_taken.is_empty() and int(lep_taken["sel"]) == 1
+		and StageState.take_editor_draft().is_empty())
+	# 7) 더티 판정: JSON 왕복(int→float)은 더티 아님, 실제 편집만 더티.
+	var lep_roundtrip: Array = JSON.parse_string(JSON.stringify(lep_levels_before))
+	var lep_edit: Array = lep_levels_before.duplicate(true)
+	lep_edit[0]["name"] = "더티"
+	_check("leveleditor-dirty-canonical",
+		lep_le.canonical_levels_json(lep_roundtrip) == lep_le.canonical_levels_json(StageState.stages())
+		and lep_le.canonical_levels_json(lep_edit) != lep_le.canonical_levels_json(StageState.stages()))
+	StageState.current = lep_stage_before
+	# --- /level editor P1 (260720) ---
+
 	print("[selftest] ALL PASS" if _fail == 0 else "[selftest] %d FAIL" % _fail)
 	get_tree().quit(0 if _fail == 0 else 1)
 

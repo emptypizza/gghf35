@@ -3,6 +3,11 @@ extends Node3D
 enum State { PLAYING, WIN, LOSE }
 var _state := State.PLAYING
 
+# 마지막으로 성배(호위 HP)에 피해를 준 원인 — 패배 결과 화면의 사유 한 줄이 읽는다.
+# ENEMY_HIT: 적 근접 히트(_on_grail_damaged), DROWN_DRAIN: 용사 익사 드레인(_drown_player).
+enum DamageCause { NONE, ENEMY_HIT, DROWN_DRAIN }
+var _last_damage_cause := DamageCause.NONE
+
 var _grail: Grail
 var _player: Player
 var _move_guide: MoveGuide  # 발밑 이동 가이드 reticle(플레이어 자식 아님) — 재시작 시 직접 해제해야 누수 안 남.
@@ -16,8 +21,12 @@ var _coins: int = 0
 var _best: int = 0
 # Kill-combo state for the coin FX: kills within COIN_FX_COMBO_WINDOW of each other
 # raise the combo (0 = first kill), which raises the chime pitch and coin count.
+# The window is measured on _run_time (unpaused GAME time), NOT wall clock: _run_time
+# only advances in _process, which halts while the tree is paused — so a long pause
+# (or Android background) can never silently expire an active combo.
 var _coin_combo: int = 0
-var _coin_combo_last_ms: int = -1000000
+var _coin_combo_last_time: float = -1.0e9  # _run_time seconds of the previous kill
+var _run_time: float = 0.0  # accumulated PLAYING-state game time (pauses with the tree)
 var _enemy_spawner := EnemySpawner.new()
 var _hud: Hud
 var _camera: Camera3D
@@ -72,6 +81,13 @@ func _ready() -> void:
 	_hud.menu_pressed.connect(func() -> void:
 		get_tree().paused = false  # 일시정지 상태가 새 씬으로 새지 않도록(게임오버 창 일시정지 하드락 방지)
 		get_tree().change_scene_to_file("res://StageSelect.tscn"))
+	# 승리 결과의 "다음 스테이지": 다음 스테이지를 선택하고 Main을 새로 로드한다
+	# (StageSelect → Main과 동일 경로 — 보드/파괴 다리 레이아웃이 스테이지별로 달라
+	# in-place _restart로는 재구성되지 않는다). 일시정지 누수 가드는 메뉴 경로와 동일.
+	_hud.next_stage_pressed.connect(func() -> void:
+		get_tree().paused = false
+		StageState.select(StageState.current + 1)
+		get_tree().change_scene_to_file("res://Main.tscn"))
 	if Hud.MERCENARY_CARDS_ENABLED:
 		_hud.hero_summon_toggled.connect(_toggle_escort)
 
@@ -79,6 +95,23 @@ func _ready() -> void:
 	_cam_dir.snap(_camera, _grail, _player)
 	_cam_dir.play_intro(_camera, true)  # 첫 진입: 풀 확립샷(시점이 잡히는 리빌)
 	_warm_character_meshes()
+	_maybe_show_onboarding()
+
+# 첫 실행 온보딩 힌트: 스테이지1 최초 진입에서만(세이브 first_run_done 게이트), 헤드리스 제외
+# (e2e 셀프테스트가 라이브 세이브로 Main.tscn을 부팅한다 — 오버레이도 플래그 기록도 없어야 결정적).
+# 표시 즉시 플래그를 기록해 두 번 다시 안 뜬다. 해제: 첫 자발 hop(one-shot) 또는 힌트 타임아웃.
+func _maybe_show_onboarding() -> void:
+	var headless := DisplayServer.get_name() == "headless"
+	if not should_show_onboarding(StageState.current, SaveManager.is_first_run_done(), headless):
+		return
+	SaveManager.mark_first_run_done()
+	_hud.show_onboarding_hint()
+	if is_instance_valid(_player):
+		_player.hopped.connect(_on_onboarding_first_hop, CONNECT_ONE_SHOT)
+
+func _on_onboarding_first_hop(_cx: int, _cz: int) -> void:
+	if is_instance_valid(_hud):
+		_hud.dismiss_onboarding_hint()
 
 # 큰 캐릭터 glb를 백그라운드 스레드 로드로 예열한다 → 첫 영웅 카드 탭(호위 소환)·첫 강한 적 스폰
 # 때의 메인 스레드 load() 히칭 제거(Android 실기기 가시적 스톨). 영웅 glb는 호위·플레이어 폴백이
@@ -407,6 +440,10 @@ func _process(delta: float) -> void:
 	if _state != State.PLAYING:
 		return
 
+	# Unpaused game-time clock (combo window basis): _process never runs while the tree
+	# is paused, so this accumulator halts with the pause and resumes seamlessly.
+	_run_time += delta
+
 	_drowning_frame = false
 	WaterResolver.update(_player, _logs, delta, _drown_player)
 	if _state != State.PLAYING:
@@ -508,6 +545,35 @@ static func combo_pitch(combo: int) -> float:
 static func coin_burst_count(combo: int) -> int:
 	return mini(GameConfig.COIN_FX_BURST_BASE + maxi(combo, 0), GameConfig.COIN_FX_BURST_MAX)
 
+# Pure static helper (unit-tested): next combo value after a kill at game time `now`,
+# given the previous combo and the previous kill's game time. Both times must come from
+# the same unpaused-game-time clock (_run_time) — window inclusion is <= COIN_FX_COMBO_WINDOW.
+static func combo_after_kill(prev_combo: int, last_kill_time: float, now: float) -> int:
+	if now - last_kill_time <= GameConfig.COIN_FX_COMBO_WINDOW:
+		return prev_combo + 1
+	return 0
+
+# Pure static helper (unit-tested): defeat-cause -> result-panel one-liner ("" = no line).
+static func defeat_cause_text(cause: int) -> String:
+	match cause:
+		DamageCause.ENEMY_HIT:
+			return GameConfig.TEXT_LOSE_CAUSE_ENEMY
+		DamageCause.DROWN_DRAIN:
+			return GameConfig.TEXT_LOSE_CAUSE_DROWN
+	return ""
+
+# Pure static helper (unit-tested): does a next stage exist after `current`?
+# Drives the "다음 스테이지" button on the win result panel (absent on the last stage).
+static func has_next_stage(current: int, count: int) -> bool:
+	return current + 1 < count
+
+# Pure static helper (unit-tested): first-run onboarding hint gate. Only on stage 1
+# (index 0), only before the save flag is set, and never headless — the e2e selftests
+# boot Main.tscn headless with the live save, and must neither see the overlay nor
+# have the flag written under them.
+static func should_show_onboarding(stage: int, first_run_done: bool, headless: bool) -> bool:
+	return stage == 0 and not first_run_done and not headless
+
 # Coin grant + pickup FX. The LOGICAL grant (_coins / SaveManager) must stay
 # synchronous: on a lethal grail hit the kill callback -> take_damage -> died ->
 # _finalize_run (commit) all run in the same frame, and the last kill's coin must
@@ -515,15 +581,13 @@ static func coin_burst_count(combo: int) -> int:
 # PRESENTATION is async — the label bump is deferred to the first coin's arrival.
 func _award_coin(kill_pos: Vector3) -> void:
 	_coins += 1
-	SaveManager.add_coins(1)  # 누적은 라운드 종료 시 commit()으로 디스크 반영
+	SaveManager.add_coins(1)  # accumulated total hits disk on commit() at round end
 
 	# Combo bookkeeping (kills close together raise pitch, coin count, and a tiny zoom).
-	var now := Time.get_ticks_msec()
-	if now - _coin_combo_last_ms <= int(GameConfig.COIN_FX_COMBO_WINDOW * 1000.0):
-		_coin_combo += 1
-	else:
-		_coin_combo = 0
-	_coin_combo_last_ms = now
+	# Measured on _run_time (game time): a pause freezes the clock, so it can neither
+	# expire a combo (old wall-clock bug) nor extend one.
+	_coin_combo = combo_after_kill(_coin_combo, _coin_combo_last_time, _run_time)
+	_coin_combo_last_time = _run_time
 	if _coin_combo >= GameConfig.COIN_FX_COMBO_ZOOM_MIN:
 		_cam_dir.punch_zoom(GameConfig.COIN_FX_COMBO_ZOOM)  # subtle ramp reward, far below the summon punch
 
@@ -553,6 +617,9 @@ func _on_enemy_killed(pos: Vector3) -> void:
 	_award_coin(pos)
 
 func _on_grail_damaged() -> void:
+	# Runs only when damage actually applied (CombatResolver pre-checks i-frames), and on
+	# a lethal hit it runs BEFORE died -> _on_lose — so the cause is set when _on_lose reads it.
+	_last_damage_cause = DamageCause.ENEMY_HIT
 	AudioManager.sfx("hit")
 	_cam_dir.shake(GameConfig.CAMERA_SHAKE_GRAIL_HIT)
 
@@ -595,6 +662,9 @@ func _drown_player(_cz: int, delta: float) -> void:
 	# lock so a self-rescue hop stays available.
 	_drowning_frame = true
 	_drown_timer += delta
+	# Set the cause BEFORE drain(): a lethal drain runs died -> _on_lose synchronously
+	# inside drain(), and _on_lose must already see DROWN_DRAIN.
+	_last_damage_cause = DamageCause.DROWN_DRAIN
 	_grail.drain(WATER_DROWN_DPS * delta)
 	if _state != State.PLAYING:
 		# Lethal drain: died -> _on_lose already ran synchronously inside drain().
@@ -646,8 +716,10 @@ func _on_win() -> void:
 	_show_letterbox()                # 시네마틱 레터박스 인
 	_hud.set_can_pause(false)        # 게임오버 후 일시정지 불가(소프트락 근본 차단 + 레터박스 밑 클릭 방지)
 	_freeze_actors()
-	# 카메라 무빙을 보여준 뒤 결과 오버레이를 띄운다.
-	_defer_result(GameConfig.TEXT_RESULT_WIN, Color(0.3, 0.8, 0.3), GameConfig.CAMERA_VICTORY_HOLD)
+	# 카메라 무빙을 보여준 뒤 결과 오버레이를 띄운다. 다음 스테이지가 있으면(마지막 제외)
+	# "다음 스테이지" 1차 CTA를 함께 노출한다.
+	_defer_result(GameConfig.TEXT_RESULT_WIN, Color(0.3, 0.8, 0.3), GameConfig.CAMERA_VICTORY_HOLD,
+		"", has_next_stage(StageState.current, StageState.count()))
 
 func _on_lose() -> void:
 	if _state != State.PLAYING:
@@ -660,16 +732,19 @@ func _on_lose() -> void:
 	_show_letterbox()                # 시네마틱 레터박스 인
 	_hud.set_can_pause(false)        # 게임오버 후 일시정지 불가(소프트락 근본 차단 + 레터박스 밑 클릭 방지)
 	_freeze_actors()
-	_defer_result(GameConfig.TEXT_RESULT_LOSE, Color(1, 0.24, 0), GameConfig.CAMERA_DEFEAT_HOLD)
+	# 패배 사유 한 줄(적 습격/익사)을 결과 패널로 전달한다.
+	_defer_result(GameConfig.TEXT_RESULT_LOSE, Color(1, 0.24, 0), GameConfig.CAMERA_DEFEAT_HOLD,
+		defeat_cause_text(_last_damage_cause))
 
 # 종료 카메라 무빙을 보여준 뒤 결과 오버레이를 띄운다(딜레이 동안 상태가 바뀌면 취소).
-func _defer_result(title: String, color: Color, delay: float) -> void:
+# detail = 패배 사유 한 줄(""=숨김), show_next = 승리 시 "다음 스테이지" 버튼 노출 여부.
+func _defer_result(title: String, color: Color, delay: float, detail: String = "", show_next: bool = false) -> void:
 	var want := _state
 	get_tree().create_timer(delay).timeout.connect(func() -> void:
 		if _state != want:
 			return
 		if is_instance_valid(_hud) and is_instance_valid(_grail):
-			_hud.show_result(title, color, _grail.get_cz(), _coins, _best))
+			_hud.show_result(title, color, _grail.get_cz(), _coins, _best, detail, show_next))
 
 # 시네마틱 레터박스: 승/패 무빙 동안 상/하 검은 바(HUD 위 레이어)로 감싼다. 결과 패널과 겹치지 않게 얇게.
 func _build_letterbox() -> void:
@@ -750,12 +825,15 @@ func _restart() -> void:
 	_enemy_spawner.reset()
 	_coins = 0
 	_coin_combo = 0
-	_coin_combo_last_ms = -1000000  # fresh run: no combo carry-over across the restart
+	_coin_combo_last_time = -1.0e9  # fresh run: no combo carry-over across the restart
+	_run_time = 0.0
+	_last_damage_cause = DamageCause.NONE
 	AudioManager.play_bgm("gameplay")
 	_hud.reset_pause()  # 게임오버 창에서 일시정지한 채 "다시"를 눌러도 새 게임이 멈춘 채 시작되지 않게
 	_hud.set_can_pause(true)  # 새 게임: 일시정지 다시 허용(+버튼 표시)
 	_hide_letterbox()   # 레터박스 아웃(재시작)
 	_hud.hide_result()
+	_hud.dismiss_onboarding_hint()  # 힌트가 아직 떠 있으면 새 런으로 끌고 가지 않는다
 	_hud.set_coins(0)
 	_hud.set_score(0, _best)
 	_spawn_actors()

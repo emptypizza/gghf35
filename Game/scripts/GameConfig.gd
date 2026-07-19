@@ -120,10 +120,18 @@ const TEXT_DRAG_HINT := "드래그해서 이동"
 const TEXT_EDIT := "편집"
 const TEXT_CLOSE := "닫기"
 const TEXT_PAUSED := "일시정지"
+const TEXT_TAP_RESUME := "탭하여 계속"
 const TEXT_RETRY := "다시"
 const TEXT_STAGE := "스테이지"
 const TEXT_RESULT_WIN := "도착!"
 const TEXT_RESULT_LOSE := "임무 실패"
+const TEXT_NEXT_STAGE := "다음 스테이지"
+# Defeat-cause one-liners on the lose result panel (GameManager.defeat_cause_text).
+const TEXT_LOSE_CAUSE_ENEMY := "성배가 습격당했습니다"
+const TEXT_LOSE_CAUSE_DROWN := "용사가 물에 빠져 호위력이 소진됐습니다"
+# First-run onboarding hint (stage 1 only, once per save): goal line + auto-dismiss timeout.
+const TEXT_GOAL_HINT := "성배마차를 포탈까지 호위하세요"
+const ONBOARD_HINT_SECONDS := 6.0
 
 const HUD_FRAME_TEXTURE := "res://assets/ui/hud_frame.png"
 

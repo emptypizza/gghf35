@@ -22,6 +22,7 @@ var _data := {
 	"unlocked_stage": 0,   # 해금된 최고 스테이지 인덱스(0 = 첫 판만)
 	"audio": {"muted": false, "bgm_db": -6.0, "sfx_db": -2.0},
 	"auto_move": false,    # HUD 토글로 켜는 반자동 이동(기본 수동 = 1제스처 1hop)
+	"first_run_done": false,  # 첫 실행 온보딩 힌트(스테이지1 최초 진입)를 이미 보여줬는지
 }
 
 func _ready() -> void:
@@ -165,6 +166,18 @@ func get_auto_move() -> bool:
 
 func set_auto_move(enabled: bool) -> void:
 	_data["auto_move"] = enabled
+	save()
+
+# ── 첫 실행 온보딩 ─────────────────────────────────────────────
+# First-run onboarding hint gate: set once when the hint is first shown so it never
+# reappears. GameManager checks it before showing the stage-1 swipe/goal overlay.
+func is_first_run_done() -> bool:
+	return bool(_data["first_run_done"])
+
+func mark_first_run_done() -> void:
+	if bool(_data["first_run_done"]):
+		return  # already flagged — skip the redundant disk write
+	_data["first_run_done"] = true
 	save()
 
 # ── 사운드 설정 ────────────────────────────────────────────────
