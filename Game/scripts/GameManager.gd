@@ -348,6 +348,19 @@ func _build_environment() -> void:
 	_camera.position = Vector3(GridUtil.COLS / 2.0, 0, 0) + GameConfig.CAMERA_OFFSET
 	add_child(_camera)
 	_camera.current = true
+	# 틸트시프트 DOF(mockup2 미니어처 룩) — forward_plus 전용(폰 gl_compat/헤드리스는 스킵).
+	# 정사영에서도 깊이 기반 블러는 유효. 화면 하단(근경)·상단(원경)만 부드럽게 잠기고,
+	# 액션 밴드(포커스 평면 주변)와 HUD(CanvasLayer 2D)는 선명하게 유지된다.
+	if GameConfig.DOF_TILT_SHIFT and heavy_fx_ok:  # 무거운 FX 게이트는 heavy_fx_ok 단일 소스
+		var attrs := CameraAttributesPractical.new()
+		attrs.dof_blur_near_enabled = true
+		attrs.dof_blur_near_distance = GameConfig.DOF_NEAR_DIST
+		attrs.dof_blur_near_transition = GameConfig.DOF_NEAR_TRANS
+		attrs.dof_blur_far_enabled = true
+		attrs.dof_blur_far_distance = GameConfig.DOF_FAR_DIST
+		attrs.dof_blur_far_transition = GameConfig.DOF_FAR_TRANS
+		attrs.dof_blur_amount = GameConfig.DOF_AMOUNT
+		_camera.attributes = attrs
 
 func _build_board() -> void:
 	# 레인 타입별 색 타일 + 다리 + 가장자리 숲 + 빛나는 포탈을 Board가 코드-빌드.

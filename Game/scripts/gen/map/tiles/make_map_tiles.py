@@ -1,17 +1,21 @@
 """Procedural top-down ground tile textures for the Crossy-Road escort board.
 
-Placeholder art (image_gen is credit-blocked). Clean hand-painted-ish look,
-NOT pixel art. Every texture is SEAMLESS (periodic value noise) so adjacent
-board tiles of the same lane type read as one continuous surface.
+v2 (2026-07-19): HD PIXEL-ART pass to match the new target mockup (chunky
+quantized pixels, warm saturated palette). Art is authored on a 32x32 grid and
+upscaled x8 with NEAREST to 256x256 — in-engine the material uses nearest
+filtering so texels stay crisp. Every texture remains SEAMLESS (periodic value
+noise / per-texel hash) so adjacent board tiles read as one continuous surface.
 
-Outputs 256x256 RGB PNGs: grass / water / path / plank.
+Outputs 256x256 RGB PNGs: grass / water / path / plank (+ _contact.png sheet).
 """
 import numpy as np
 from PIL import Image
 import sys
 from pathlib import Path
 
-SIZE = 256
+SIZE = 256          # shipped texture size
+ART = 32            # pixel-art logical grid (upscaled x8, nearest)
+SCALE = SIZE // ART
 
 
 def _smooth(t):
@@ -26,18 +30,16 @@ def periodic_noise(size, period, seed):
     i0 = np.floor(coords).astype(int) % period
     i1 = (i0 + 1) % period
     f = _smooth(coords - np.floor(coords))
-    # rows
-    gy0 = lattice[i0][:, :]          # (size, period)
+    gy0 = lattice[i0][:, :]
     gy1 = lattice[i1][:, :]
-    rows = gy0 * (1 - f)[:, None] + gy1 * f[:, None]   # interp along y
-    # cols
+    rows = gy0 * (1 - f)[:, None] + gy1 * f[:, None]
     c0 = rows[:, i0]
     c1 = rows[:, i1]
     out = c0 * (1 - f)[None, :] + c1 * f[None, :]
     return out
 
 
-def fbm(size, seed, octaves=(4, 8, 16, 32), amps=(0.5, 0.27, 0.15, 0.08)):
+def fbm(size, seed, octaves=(4, 8), amps=(0.65, 0.35)):
     acc = np.zeros((size, size))
     for o, a in zip(octaves, amps):
         acc += a * periodic_noise(size, o, seed + o)
@@ -46,72 +48,86 @@ def fbm(size, seed, octaves=(4, 8, 16, 32), amps=(0.5, 0.27, 0.15, 0.08)):
     return acc
 
 
-def lerp_color(a, b, t):
-    a = np.array(a, float)
-    b = np.array(b, float)
-    return a[None, None, :] * (1 - t)[..., None] + b[None, None, :] * t[..., None]
+def _palette_pick(n, palette, skew=1.0):
+    """Quantize noise 0..1 into len(palette) bands -> (ART,ART,3) uint-ish float."""
+    q = np.clip((np.power(n, skew) * len(palette)).astype(int), 0, len(palette) - 1)
+    pal = np.array(palette, float)
+    return pal[q]
 
 
-def save(arr, path):
-    img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGB")
-    img.save(path)
+def _speckle(rng, art, prob):
+    return rng.random((art, art)) < prob
+
+
+def _upscale(img32):
+    img = Image.fromarray(np.clip(img32, 0, 255).astype(np.uint8), "RGB")
+    return img.resize((SIZE, SIZE), Image.NEAREST)
+
+
+def save32(arr32, path):
+    _upscale(arr32).save(path)
     print("wrote", path)
 
 
 def grass(path):
-    n = fbm(SIZE, 11)
-    patches = periodic_noise(SIZE, 4, 71)          # broad light/dark patches
-    base = lerp_color((58, 120, 48), (96, 165, 70), _smooth(patches))
-    base = base * (0.82 + 0.36 * n)[..., None]
-    # bright blade speckles
-    blades = fbm(SIZE, 23, octaves=(32, 64), amps=(0.6, 0.4))
-    mask = (blades > 0.72)[..., None]
-    base = np.where(mask, base * 0.55 + np.array([150, 205, 110]) * 0.45, base)
-    # a few darker clumps
-    dark = (fbm(SIZE, 31, octaves=(8, 16), amps=(0.6, 0.4)) < 0.22)[..., None]
-    base = np.where(dark, base * 0.78, base)
-    save(base, path)
+    # Warm yellow-green, 4 quantized tones + bright blade px + dark holes.
+    n = fbm(ART, 11)
+    base = _palette_pick(n, [(86, 130, 44), (104, 156, 52), (118, 176, 60), (136, 196, 74)], skew=1.05)
+    # subtle horizontal mow band (every 8 rows) — reads as groomed turf strips.
+    band = (np.arange(ART) // 8 % 2 == 0).astype(float) * 0.05 + 0.975
+    base = base * band[:, None, None]
+    rng = np.random.default_rng(77)
+    bright = _speckle(rng, ART, 0.045)
+    base[bright] = (170, 218, 96)
+    dark = _speckle(rng, ART, 0.035)
+    base[dark] = (72, 108, 38)
+    save32(base, path)
 
 
 def water(path):
-    yy, xx = np.mgrid[0:SIZE, 0:SIZE]
-    warp = fbm(SIZE, 5) * 6.2
-    ripple = 0.5 + 0.5 * np.sin((xx / 13.0) + warp + (yy / 40.0))
-    ripple = _smooth(ripple)
-    base = lerp_color((26, 86, 150), (54, 140, 205), ripple)
-    # sparkle highlights on ripple crests
-    crest = ((ripple > 0.86) & (fbm(SIZE, 17, octaves=(32,), amps=(1.0,)) > 0.5))[..., None]
-    base = np.where(crest, base * 0.4 + np.array([200, 235, 255]) * 0.6, base)
-    save(base, path)
+    # Flat saturated cyan with big quantized darker patches + rare sparkle px.
+    # (Fallback only — the live river uses water.gdshader; keep both in the same key.)
+    n = fbm(ART, 5, octaves=(3, 6), amps=(0.7, 0.3))
+    base = _palette_pick(n, [(24, 100, 170), (33, 126, 198), (47, 160, 224), (47, 160, 224)])
+    rng = np.random.default_rng(41)
+    spark = _speckle(rng, ART, 0.02) & (n > 0.55)
+    base[spark] = (214, 240, 255)
+    save32(base, path)
 
 
-def path(path):
-    n = fbm(SIZE, 13)
-    base = lerp_color((96, 70, 44), (150, 116, 74), _smooth(n))
-    # scattered pebbles (grey, soft)
-    peb = fbm(SIZE, 29, octaves=(16, 32), amps=(0.6, 0.4))
-    pmask = (peb > 0.80)[..., None]
-    base = np.where(pmask, base * 0.5 + np.array([150, 142, 130]) * 0.5, base)
-    # subtle darker ruts
-    rut = (fbm(SIZE, 19, octaves=(6, 12), amps=(0.6, 0.4)) < 0.25)[..., None]
-    base = np.where(rut, base * 0.82, base)
-    save(base, path)
+def path(path_out):
+    # Warm ochre dirt, 4 tones + chunky pebble blobs + along-road (x) streaks.
+    n = fbm(ART, 13)
+    base = _palette_pick(n, [(140, 100, 52), (166, 122, 64), (186, 142, 78), (204, 162, 94)], skew=1.1)
+    # per-row multiplier -> streaks running along the road (u axis).
+    rowmul = 0.96 + 0.08 * periodic_noise(ART, 6, 19)[:, 0]
+    base = base * rowmul[:, None, None]
+    # pebbles: threshold mid-freq noise -> sparse chunky blobs, warm sand-grey.
+    peb = periodic_noise(ART, 10, 29)
+    base[peb > 0.91] = (182, 158, 122)
+    base[peb < 0.04] = (126, 88, 46)
+    rng = np.random.default_rng(23)
+    base[_speckle(rng, ART, 0.02)] = (216, 178, 112)
+    save32(base, path_out)
 
 
-def plank(path):
-    yy, xx = np.mgrid[0:SIZE, 0:SIZE].astype(float)
-    n = fbm(SIZE, 21)
-    plank_w = SIZE / 4.0
+def plank(path_out):
+    # 4 warm planks (vertical seams), per-plank tint + quantized grain + notch px.
+    yy, xx = np.mgrid[0:ART, 0:ART].astype(float)
+    n = fbm(ART, 21, octaves=(4, 8), amps=(0.6, 0.4))
+    plank_w = ART // 4
     idx = (xx // plank_w).astype(int)
     rng = np.random.default_rng(5)
-    tint = rng.uniform(0.85, 1.12, size=5)[idx]
-    grain = 0.5 + 0.5 * np.sin(yy / 5.0 + n * 7.0 + idx[:, :] * 1.3)
-    base = lerp_color((96, 66, 38), (150, 108, 64), _smooth(grain * 0.6 + n * 0.4))
+    tint = rng.uniform(0.88, 1.10, size=8)[idx]
+    grain = 0.5 + 0.5 * np.sin(yy / 2.3 + n * 5.0 + idx * 1.7)
+    base = _palette_pick(_smooth(grain * 0.55 + n * 0.45),
+                         [(126, 84, 46), (150, 104, 58), (172, 126, 74), (196, 148, 92)])
     base = base * tint[..., None]
-    # dark seams between planks
-    seam = (np.abs((xx % plank_w) - 0.0) < 2.0) | (np.abs((xx % plank_w) - (plank_w - 1)) < 2.0)
-    base[seam] *= 0.45
-    save(base, path)
+    seam = (xx % plank_w) < 1.0
+    base[seam] = (86, 56, 30)
+    notch = _speckle(rng, ART, 0.02)
+    base[notch] = (108, 72, 40)
+    save32(base, path_out)
 
 
 def main(out_dir):
@@ -121,7 +137,6 @@ def main(out_dir):
     water(out / "water.png")
     path(out / "path.png")
     plank(out / "plank.png")
-    # quick 4-up contact sheet for review
     sheet = Image.new("RGB", (SIZE * 2, SIZE * 2))
     for i, name in enumerate(["grass", "water", "path", "plank"]):
         im = Image.open(out / f"{name}.png")

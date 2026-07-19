@@ -39,6 +39,27 @@ created: 2026-06-14
 > 마차 옆 슬롯에 소환(다시 탭=거둠), **소환 중인 카드는 위로 솟으며 영웅색 테두리 + "출전중" 태그**로
 > 강조된다. 셀프테스트 `hud-cards`(카드 수 == 로스터 수)로 교체. 소환 호위는 여전히 **코스메틱 동행**
 > (전투/방어는 하지 않고 마차와 함께 전진). 활성 영웅 교체용 편집 오버레이는 이번 범위 밖(미복원).
+>
+> **2026-07-19 업데이트 — mockup2 그래픽 패리티 패스(UI 제외)**: 신규 타깃 목업(고밀도 픽셀/복셀
+> 마을 + grok 애니 영상)의 환경 스타일을 이식했다 — ① **타일 텍스처 v2**(`make_map_tiles.py` 재작성:
+> 32×32 픽셀아트 ×8 NEAREST, 잔디/길/물/판자 웜 팔레트 재생성 + `Board._ground_mat` NEAREST 필터,
+> 타일 .import 밉맵 생성 켬 → NEAREST_WITH_MIPMAPS 실효(원거리 시머 방지)),
+> ② **강 셰이더 v2**(`water.gdshader`: 월드 XZ 픽셀 블록 양자화 + 시간 계단화(6fps) + 4단 포스터라이즈
+> + 셀 해시 반짝이(시간 항 `mod(tt, 41)` 랩 — 모바일 장시간 fp32 sin 범위축소 안전), 무광),
+> ③ **복셀 블롭 나무**(빌보드/구체 → 잎 큐브 11개+몸통 1 고정, 코너·크기 0.95~1.35 변주, 초록+가을
+> 주황/황금 팔레트, 잎 톤별 MultiMesh 배칭 + 반투명 접지 디스크 그림자, 덤불도 2단 큐브화),
+> ④ **수련잎**(강 가터 열, y=-0.085 — 통나무가 위로 지나가며 잠깐 가린다), ⑤ **미드필드 소품**
+> (포장마차·발광 돌가마·파란 차양 노점·손수레·울타리 러너 — 전부 무충돌, `FIELD_PROPS` 표가 단일
+> 진실: 잔디 산포(숲·잔풀·꽃) 제외 셀을 표에서 유도, 대형 소품은 액터 칸 중심을 비우는 반 칸 시프트,
+> 바퀴/말뚝/가로대/짐상자는 MultiMesh 배칭, 셀프테스트 props-* 4건이 계약 가드),
+> ⑥ **틸트시프트 DOF**(`CameraAttributesPractical`, forward_plus
+> 전용 게이팅 — 폰 gl_compat/헤드리스 자동 스킵, HUD 무영향), ⑦ 워터라인/디테일 웜 톤 튠. 포스트프로세스
+> (채도 1.14 가드)는 불변 — 채도는 소스에 베이크. 게임 규칙·레인·충돌·입력·UI 불변. 검증: 맥 Godot 4.7
+> 헤드리스 셀프테스트 181 PASS(코드리뷰 반영 후 — props-* 소품 계약 4건 포함, spine 포함 전체 통과)
+> + `Main.tscn` 부팅 스크립트 에러 0 + xvfb/gl_compatibility 플레이 상태 스크린샷 육안 확인(리뷰 반영 전
+> 라운드; 샌드박스 arm64에선 spine 2건이 바이너리 부재로 FAIL — x86_64/맥/안드로이드 무관).
+> 계획서: `260719-mockup2-graphics-parity/plan.md`. 캐릭터 HD 픽셀 스프라이트·슬라임 주황 recolor는
+> 아트 트랙(도토) 결정 대기 — 범위 밖.
 
 ## 1. 게임 개요
 
@@ -246,7 +267,7 @@ Game/
     주인공을 가리던 문제를 Crossy Road식으로 해결. 주인공·통나무 빌보드만 blend 큐(`ALPHA_CUT_DISABLED`,
     깊이 미기록)로 옮기고 `render_priority`로 순서를 준다 — `CharacterMesh.PRIORITY_PLAYER(2)` >
     `PRIORITY_LOG(0)` > `PRIORITY_SHADOW(-1)`가 단일 기준. 주인공을 실제 깊이로 가려야 하는 것
-    (나무·마차·포탈 = `build_billboard` 기본, **일반몹 스프라이트** = `Enemy._build_sprite`)은
+    (마차·포탈 = `build_billboard` 기본, **일반몹 스프라이트** = `Enemy._build_sprite`)은
     `ALPHA_CUT_OPAQUE_PREPASS`로 깊이를 기록하므로 깊이 테스트가 가림을 결정한다 → 근접 행의 적은
     주인공을 정상 차폐하고, 통나무만 늘 주인공 아래로 그려진다. (`build_billboard` 자체 기본값은
     여전히 `ALPHA_CUT_OPAQUE_PREPASS`이고, 주인공·통나무 호출부에서만 blend로 덮어쓴다.)
@@ -299,7 +320,8 @@ Game/
     `make_blob_shadow(radius)` — 실루엣 텍스처가 없는 glb(주인공 폴백)·프리미티브용 반투명 검은 원판
     (`a≈0.62`, unshaded·깊이 미기록). 둘 다 Player 루트의 자식이라 hop/스쿼시와 무관하게 바닥에 머문다.
     **모든 캐릭터에 적용**: 주인공(실루엣)·동행 glb(블롭)·일반몹 스프라이트(실루엣, 프레임 동기화)·
-    Boogeyman/프리미티브 적(블롭)·성배마차(실루엣, bob과 독립)·가장자리 나무 빌보드(실루엣).
+    Boogeyman/프리미티브 적(블롭)·성배마차(실루엣, bob과 독립). 가장자리 복셀 나무의 접지 그림자는
+    `Board._flush_trees`의 MultiMesh 반투명 평면 디스크(`_shadow_mat`)가 별도 담당(2026-07-19 빌보드 대체).
   - 적(**2026-07-02 종 단위 선택으로 재편**): 일반 몬스터는 `Enemy.SPECIES`(goblin/slime/skeleton/bat)에서
     종을 랜덤으로 고른 뒤, **그 종의 glb가 `glbs/`에 있으면 3D**(이동 방향 회전 + 절차 bob), 없으면 그 종의
     픽셀 시트(빌보드 2x2 idle)로 렌더한다 — 현재 **goblin은 절차 복셀 `goblin.glb`**(`tools/build_goblin_glb.gd`가
@@ -364,7 +386,7 @@ Game/
 - 에셋 주의: `Game/scripts/glbs/`의 `*_N.png`(개당 ~100~200B, 약 1042개 — 260704에 미사용 Crow/Healer 01 glb를 사이드카째 제거)는 **glTF가 추출한 머티리얼 팔레트 텍스처**로,
   임포트된 GLB 메시의 `StandardMaterial3D.albedo_texture`가 `res://scripts/glbs/<name>_N.png`로 **실제 참조**한다(복셀 파츠별 색).
   → **삭제 금지**(지우면 머티리얼 색이 깨짐). LFS는 `.glb` 원본만, 작은 PNG는 일반 추적.
-- 성배마차/숲(나무)/포탈/통나무는 아직 프리미티브 placeholder — 실제 lowpoly/스프라이트 에셋 교체는 후속(에셋 생성 파이프라인 필요).
+- 성배마차/포탈/통나무는 아직 프리미티브 placeholder — 실제 lowpoly/스프라이트 에셋 교체는 후속(에셋 생성 파이프라인 필요).
 - glb 캐릭터 LOD/메시 병합(동시 표시가 많을 때). 호위 동행 소환/해제는 `GameManager._toggle_escort`/`_summon_escort`/`_dismiss_escort`로 처리(카드 탭 토글).
 - 프로젝트 아이콘, 사운드 볼륨 슬라이더 UI, 영웅 능력차(현재 레벨은 숫자만, 스탯 미연동).
 

@@ -376,6 +376,37 @@ func _ready() -> void:
 	_check("board-hash-deterministic",
 		Board._hash2(3, 7) == Board._hash2(3, 7) and Board._hash2(3, 7) != Board._hash2(4, 7))
 
+	# 미드필드 소품 배치 계약(FIELD_PROPS 표가 단일 진실 — 순수 Vector2i 산수, 씬 불필요):
+	# 예약 셀은 잔디 레인·장식 열 안에만 있고, 풋프린트는 중앙 통로 x8-10과 마을 스트립
+	# z27/28을 절대 침범하지 않으며, 예약 집합은 표 풋프린트의 잔디 부분집합과 정확히 일치한다
+	# (소품을 옮기고 예약을 안 고치는 드리프트/수동 목록 부활을 잡는다).
+	var props_fp := Board.prop_footprint_cells()
+	var props_rv := Board.prop_reserved_cells()
+	var deco_cols := [4, 5, 6, GridUtil.COLS - 6, GridUtil.COLS - 5, GridUtil.COLS - 4]
+	var pr_grass_cols_ok := not props_rv.is_empty()
+	for prc in props_rv:
+		if LaneConfig.lane_type(prc.y) != LaneConfig.LaneType.GRASS or not deco_cols.has(prc.x):
+			pr_grass_cols_ok = false
+	_check("props-grass-only", pr_grass_cols_ok)
+	var pf_corridor_ok := not props_fp.is_empty()
+	var pf_village_ok := true
+	for pfc in props_fp:
+		if pfc.x >= 8 and pfc.x <= 10:
+			pf_corridor_ok = false
+		if pfc.y == 27 or pfc.y == 28:
+			pf_village_ok = false
+	_check("props-avoid-corridor", pf_corridor_ok)
+	_check("props-off-village-strip", pf_village_ok)
+	var pr_sync := true
+	for pfc2 in props_fp:
+		var want: bool = LaneConfig.lane_type(pfc2.y) == LaneConfig.LaneType.GRASS
+		if props_rv.has(pfc2) != want:
+			pr_sync = false
+	for prc2 in props_rv:
+		if not props_fp.has(prc2):
+			pr_sync = false
+	_check("props-reserved-sync", pr_sync)
+
 	# HUD: 용병 카드 3장 활성(마스터 스위치 on). 중앙 GUI/전체 프레임은 여전히 생성하지 않는다.
 	var hud := Hud.new()
 	add_child(hud)

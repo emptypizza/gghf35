@@ -45,6 +45,15 @@ const CAMERA_INTRO_RATE := 3.0            # 인트로 중 스무딩 rate(< CAMER
 const CAMERA_LETTERBOX := true
 const CAMERA_LETTERBOX_FRAC := 0.085      # 각 바 높이(뷰포트 높이 대비)
 const CAMERA_LETTERBOX_TWEEN := 0.45      # 바 인/아웃 트윈 시간(초)
+# 틸트시프트 DOF(mockup2 미니어처 룩): forward_plus(데스크톱) 전용 — gl_compat(폰)/헤드리스는
+# 자동 스킵(미지원이라 순수 낭비). 거리 기준은 카메라→포커스 축상 깊이(|CAMERA_OFFSET|≈14.85).
+# HUD는 CanvasLayer(2D)라 무영향 — "UI 제외" 계약 유지.
+const DOF_TILT_SHIFT := true
+const DOF_NEAR_DIST := 10.2      # 이 깊이 안(화면 하단 전경)은 근경 블러로 잠긴다
+const DOF_NEAR_TRANS := 2.6
+const DOF_FAR_DIST := 19.5       # 이 깊이 밖(화면 상단 원경)은 원경 블러로 잠긴다
+const DOF_FAR_TRANS := 5.5
+const DOF_AMOUNT := 0.07         # 블러 강도 — 가독성을 지키는 절제된 미니어처감
 
 const ENEMY_MIN_SPAWN_DISTANCE := 10
 const ENEMY_SPAWN_DISTANCE_BAND := 6

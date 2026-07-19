@@ -12,20 +12,59 @@ const TILE_DIR := "res://scripts/gen/map/tiles/"
 const WATER_SHADER := "res://scripts/shaders/water.gdshader"
 const PORTAL_SHADER := "res://scripts/shaders/portal.gdshader"
 
+# 소품 공용 목재/캔버스 팔레트 — _make_wagon/_make_stand/_make_cart/_make_fence/_make_fence_x가
+# 공유한다(0.54/0.55 근중복 통일 → _mat 캐시 1건, 미래 톤 튠 드리프트 방지).
+const WOOD := Color(0.55, 0.40, 0.24)
+const DARK_WOOD := Color(0.40, 0.28, 0.16)
+const CREAM := Color(0.93, 0.89, 0.80)
+
+# 미드필드 소품 배치의 단일 진실 — kind + 기준 셀(cell), 울타리는 span(+x 연속 칸 수),
+# 대형 소품은 shift(+x 시각 오프셋). shift는 액터 칸 중심을 비워 그 칸에 선 액터/스폰 적이
+# 소품에 감싸여 안 보이는 일을 막는다(보드 가장자리 쪽으로 반 칸) — 실루엣이 걸치는 이웃
+# 칸은 풋프린트에 자동 포함(prop_footprint_cells). _build_field_props가 이 표를 소비하고,
+# 잔디 산포 제외 셀(_prop_reserved)도 여기서 유도한다(수동 이중 목록 금지 — 셀프테스트
+# props-*가 계약 고정). 좌표는 COLS=19 기준 리터럴(x13=COLS-6, x14=COLS-5, x15=COLS-4).
+const FIELD_PROPS := [
+	{"kind": "wagon", "cell": Vector2i(5, 12), "shift": -0.5},
+	{"kind": "kiln", "cell": Vector2i(14, 13), "shift": 0.55},
+	{"kind": "stand", "cell": Vector2i(13, 11), "shift": 0.5},
+	{"kind": "cart", "cell": Vector2i(14, 24), "shift": 0.5},
+	{"kind": "fence_x", "cell": Vector2i(4, 11), "span": 3},
+	{"kind": "fence_x", "cell": Vector2i(13, 14), "span": 3},  # 가마(z=13) 옆 행 — 가로대 관통 방지
+	{"kind": "fence_x", "cell": Vector2i(4, 25), "span": 3},
+	{"kind": "fence_x", "cell": Vector2i(14, 23), "span": 2},
+	{"kind": "fence_x", "cell": Vector2i(4, 3), "span": 3},
+	{"kind": "fence_x", "cell": Vector2i(13, 3), "span": 3},
+]
+
 var _mat_cache: Dictionary = {}
 var _tex_cache: Dictionary = {}
 var _water_mat_cache: ShaderMaterial
 var _portal_core: MeshInstance3D
 var _portal_ring: MeshInstance3D
+# 복셀 나무 배칭 누적기(_make_tree가 채우고 _flush_trees가 MultiMesh로 방출).
+var _tree_leaf_xf: Dictionary = {}  # Color(잎 톤) -> Array[Transform3D]
+var _tree_trunk_xf: Array = []
+var _tree_shadow_xf: Array = []
+# FIELD_PROPS에서 유도한 잔디 산포 제외 셀(_ready 첫 단계에서 계산 — 이후 빌드 패스가 참조).
+var _prop_reserved: Dictionary = {}
+# 필드 소품 공용 파츠 배칭 누적기(빌더가 채우고 _flush_field_props가 MultiMesh로 방출).
+var _prop_wheel_xf: Array = []
+var _prop_crate_xf: Array = []
+var _prop_post_xf: Array = []
+var _prop_rail_xf: Array = []
 
 func _ready() -> void:
+	_prop_reserved = prop_reserved_cells()  # 산포 빌드 패스들보다 먼저 유도한다.
 	_build_tiles()
 	_build_broken_bridges()
 	_build_riverbanks()
+	_build_lily_pads()
 	_build_path_detail()
 	_build_ground_detail()
 	_build_edge_forest()
 	_build_flowers()
+	_build_field_props()
 	_build_landmarks()
 	_build_portal()
 
@@ -54,7 +93,9 @@ func _ground_mat(tex: Texture2D, tint: Color, emission: Color, energy: float) ->
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = tex
 	m.albedo_color = tint
-	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# 픽셀아트 타일(v2)은 NEAREST로 크리스프하게 — LINEAR는 텍셀을 뭉개 목업의 청키함이 사라진다.
+	# MIPMAPS는 유지(원거리 시머 방지; 상단 DOF 블러와 함께 자연스럽게 가라앉는다).
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 	if emission != Color.BLACK:
 		m.emission_enabled = true
 		m.emission = emission
@@ -94,6 +135,28 @@ func _ground_single(tex_name: String, flat: Color, emission: Color = Color.BLACK
 static func _hash2(a: int, b: int) -> int:
 	var h := (a * 73856093) ^ (b * 19349663)
 	return absi(h)
+
+# FIELD_PROPS 표의 실루엣 풋프린트(레인 불문 전체 셀). 울타리는 span만큼 +x로 이어지고,
+# shift가 있는 대형 소품은 실루엣이 걸치는 시프트 방향 이웃 칸 1개를 포함한다.
+static func prop_footprint_cells() -> Dictionary:
+	var cells: Dictionary = {}
+	for p in FIELD_PROPS:
+		var c: Vector2i = p["cell"]
+		for i in int(p.get("span", 1)):
+			cells[Vector2i(c.x + i, c.y)] = true
+		var shift := float(p.get("shift", 0.0))
+		if shift != 0.0:
+			cells[Vector2i(c.x + (1 if shift > 0.0 else -1), c.y)] = true
+	return cells
+
+# 잔디 산포 패스(엣지 숲/잔풀·조약돌/꽃)가 건너뛸 예약 셀 = 풋프린트 중 잔디 레인 셀.
+# (PATH 행 위의 마차/손수레 셀은 산포 패스가 레인 필터로 이미 제외하므로 여기서 뺀다.)
+static func prop_reserved_cells() -> Dictionary:
+	var res: Dictionary = {}
+	for c in prop_footprint_cells():
+		if LaneConfig.lane_type(c.y) == LaneConfig.LaneType.GRASS:
+			res[c] = true
+	return res
 
 # 같은 메시·머티리얼 인스턴스들을 MultiMesh 1개로 묶어 그린다(드로우콜 절감).
 func _multimesh_layer(mat: Material, mesh: Mesh, transforms: Array) -> void:
@@ -201,6 +264,8 @@ func _build_ground_detail() -> void:
 		if LaneConfig.lane_type(z) != LaneConfig.LaneType.GRASS:
 			continue
 		for x in range(4, GridUtil.COLS - 3):  # x∈[4,15] 가시 밴드
+			if _prop_reserved.has(Vector2i(x, z)):
+				continue  # 소품 풋프린트 안 — 파묻히는 인스턴스 낭비 방지
 			var h := _hash2(x * 11 + 5, z * 7 + 2)
 			var jx := (float(h % 7) - 3.0) * 0.09
 			var jz := (float((h / 7) % 7) - 3.0) * 0.09
@@ -211,9 +276,9 @@ func _build_ground_detail() -> void:
 				tuft_b.append(Transform3D(Basis(), pos))
 			elif h % 13 == 4:
 				pebble_xf.append(Transform3D(Basis(), GridUtil.cell_to_world(x, z, 0.045) + Vector3(jx, 0, jz)))
-	_multimesh_layer(_mat(Color(0.40, 0.62, 0.30)), tuft, tuft_a)
-	_multimesh_layer(_mat(Color(0.30, 0.52, 0.24)), tuft, tuft_b)
-	_multimesh_layer(_mat(Color(0.55, 0.56, 0.55)), pebble, pebble_xf)
+	_multimesh_layer(_mat(Color(0.42, 0.66, 0.28)), tuft, tuft_a)
+	_multimesh_layer(_mat(Color(0.31, 0.55, 0.22)), tuft, tuft_b)
+	_multimesh_layer(_mat(Color(0.58, 0.58, 0.55)), pebble, pebble_xf)
 
 # 강↔잔디 경계에 젖은 흙 띠 + 옅은 포말 라인을 깔아 물이 잔디에 부드럽게 맞물리게 한다(하드 심 제거).
 # 불투명 평면 데칼 2배치. 다리 칸(x8-10)은 건넘목이라 건너뛴다. 무충돌.
@@ -222,8 +287,8 @@ func _build_riverbanks() -> void:
 	mud.size = Vector2(1.0, 0.30)
 	var foam := PlaneMesh.new()
 	foam.size = Vector2(1.0, 0.14)
-	var mud_mat := _mat(Color(0.34, 0.26, 0.17))
-	var foam_mat := _mat(Color(0.86, 0.93, 0.97), Color(0.45, 0.58, 0.70), 0.35)  # 약한 발광(과발광 방지).
+	var mud_mat := _mat(Color(0.30, 0.22, 0.13))  # 젖은 흙을 더 어둡게 — 채도 높은 새 물색과 대비.
+	var foam_mat := _mat(Color(0.90, 0.97, 1.0), Color(0.50, 0.65, 0.80), 0.4)  # 포말 라인 소폭 강조.
 	var mud_xf: Array = []
 	var foam_xf: Array = []
 	for band in LaneConfig.RIVER_BANDS:
@@ -248,8 +313,8 @@ func _build_path_detail() -> void:
 	rim.size = Vector2(1.0, 0.16)
 	var rut := PlaneMesh.new()
 	rut.size = Vector2(1.0, 0.12)
-	var rim_mat := _mat(Color(0.42, 0.30, 0.18))
-	var rut_mat := _mat(Color(0.40, 0.29, 0.17))
+	var rim_mat := _mat(Color(0.38, 0.27, 0.15))
+	var rut_mat := _mat(Color(0.37, 0.26, 0.15))
 	var rim_xf: Array = []
 	var rut_xf: Array = []
 	for band in LaneConfig.PATH_BANDS:
@@ -286,6 +351,8 @@ func _build_edge_forest() -> void:
 		if LaneConfig.lane_type(z) != LaneConfig.LaneType.GRASS:
 			continue
 		for x in edge_cols:
+			if _prop_reserved.has(Vector2i(x, z)):
+				continue  # 미드필드 소품 자리 — 숲이 침범하지 않는다.
 			var h := _hash2(x, z)
 			var tier := _forest_tier(x)
 			var gap := 2 if tier == 0 else (4 if tier == 1 else 7)  # 안쪽일수록 더 성기게(숨통)
@@ -298,10 +365,10 @@ func _build_edge_forest() -> void:
 			var crate := Transform3D(Basis.from_euler(Vector3(0, yaw, 0)), GridUtil.cell_to_world(x, z, 0.21))
 			var barrel := Transform3D(Basis(), GridUtil.cell_to_world(x, z, 0.26))
 			match tier:
-				0:  # 바깥: 나무·통나무더미 포함 풀 팔레트로 촘촘히 프레이밍
+				0:  # 바깥: 나무·통나무더미 포함 풀 팔레트로 촘촘히 프레이밍(목업 캐노피 벽 — 나무 비중↑)
 					match h % 9:
-						0, 1: _make_tree(x, z, h)
-						2, 3: bush_xf.append(bush)
+						0, 1, 2: _make_tree(x, z, h)
+						3: bush_xf.append(bush)
 						4: rock_xf.append(rock)
 						5: stump_xf.append(stump)
 						6: crate_xf.append(crate)
@@ -323,10 +390,16 @@ func _build_edge_forest() -> void:
 						3: stump_xf.append(stump)
 						_: pass  # 일부는 빈 잔디로 숨통
 
-	var bush_mesh := SphereMesh.new()
-	bush_mesh.radius = 0.32
-	bush_mesh.height = 0.38
-	_multimesh_layer(_mat(Color(0.36, 0.62, 0.30)), bush_mesh, bush_xf)
+	# 덤불: 구체 → 복셀 2단 큐브 클러스터(목업의 각진 블롭 수풀).
+	var bush_base := BoxMesh.new()
+	bush_base.size = Vector3(0.46, 0.34, 0.42)
+	var bush_top := BoxMesh.new()
+	bush_top.size = Vector3(0.30, 0.24, 0.28)
+	var bush_top_xf: Array = []
+	for xf in bush_xf:
+		bush_top_xf.append((xf as Transform3D).translated(Vector3(0.07, 0.24, -0.05)))
+	_multimesh_layer(_mat(Color(0.33, 0.58, 0.26)), bush_base, bush_xf)
+	_multimesh_layer(_mat(Color(0.44, 0.68, 0.32)), bush_top, bush_top_xf)
 
 	var rock_mesh := BoxMesh.new()
 	rock_mesh.size = Vector3(0.4, 0.3, 0.4)
@@ -347,6 +420,7 @@ func _build_edge_forest() -> void:
 	barrel_mesh.bottom_radius = 0.22
 	barrel_mesh.height = 0.52
 	_multimesh_layer(_mat(Color(0.40, 0.28, 0.16)), barrel_mesh, barrel_xf)
+	_flush_trees()
 
 func _make_log_pile(cx: int, cz: int, h: int) -> void:
 	# 통나무 더미: 아래 2개 + 위 1개(피라미드). 가장자리 벌목 느낌.
@@ -390,6 +464,8 @@ func _build_flowers() -> void:
 		if LaneConfig.lane_type(z) != LaneConfig.LaneType.GRASS:
 			continue
 		for x in range(3, GridUtil.COLS - 2):  # x∈[3,16] (가시 밴드 + 살짝 여유)
+			if _prop_reserved.has(Vector2i(x, z)):
+				continue  # 소품 풋프린트 안은 꽃 생략(파묻힘 방지)
 			var h := _hash2(x * 7 + 3, z * 5 + 1)
 			if h % 5 != 0:
 				continue  # 약 20%에 꽃 무리
@@ -509,7 +585,7 @@ func _make_fence(cx: int, cz: int, count: int) -> void:
 	var root := Node3D.new()
 	root.position = GridUtil.cell_to_world(cx, cz, 0.0)
 	add_child(root)
-	var wood := _mat(Color(0.54, 0.40, 0.24))
+	var wood := _mat(WOOD)
 	for i in count:
 		var post := MeshInstance3D.new()
 		var pb := BoxMesh.new()
@@ -526,51 +602,340 @@ func _make_fence(cx: int, cz: int, count: int) -> void:
 	rail.position = Vector3(0, 0.30, float(count - 1) * 0.5)
 	root.add_child(rail)
 
+# 복셀 블롭 나무(mockup2 스타일) — 빌보드/구체 캐노피를 대체. 나무 1그루 = 잎 큐브 11개 +
+# 몸통 1(개수 고정 — 코너 픽/크기/지터만 변주).
+# 전 보드의 나무 큐브를 잎 톤별 MultiMesh로 배칭(_flush_trees, 드로우콜 ≤10). 팔레트는
+# 초록 위주 + 가을 주황/황금 액센트(목업의 단풍 프레이밍). 형태·배치 전부 _hash2 결정론.
 func _make_tree(cx: int, cz: int, h: int) -> void:
-	var root := Node3D.new()
-	root.position = GridUtil.cell_to_world(cx, cz, 0.0)
-	add_child(root)
+	var base := GridUtil.cell_to_world(cx, cz, 0.0)
+	var s := 0.95 + float(h % 5) * 0.10  # 0.95~1.35 크기 변주(목업의 뚱뚱한 캐노피)
+	# 팔레트 [아랫톤, 윗톤]: 초록 60% / 주황 18% / 황금 12% / 짙은 초록 10%.
+	var pick := h % 50
+	var lo: Color
+	var hi: Color
+	if pick < 30:
+		lo = Color(0.30, 0.55, 0.24)
+		hi = Color(0.44, 0.70, 0.30)
+	elif pick < 39:
+		lo = Color(0.82, 0.42, 0.16)
+		hi = Color(0.95, 0.58, 0.22)
+	elif pick < 45:
+		lo = Color(0.86, 0.62, 0.20)
+		hi = Color(0.98, 0.78, 0.30)
+	else:
+		lo = Color(0.24, 0.47, 0.22)
+		hi = Color(0.34, 0.58, 0.26)
+	var cube_step := 0.36 * s
+	var corners := [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]
+	var layers := [
+		{"y": 0.74 * s, "cells": [Vector2(0, 0), Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1), corners[h % 4], corners[(h / 7) % 4]]},
+		{"y": 1.06 * s, "cells": [Vector2(0, 0), Vector2(1, 0), Vector2(0, -1)]},
+		{"y": 1.34 * s, "cells": [Vector2(0, 0)]},
+	]
+	for li in layers.size():
+		var cells: Array = layers[li]["cells"]
+		var ly: float = layers[li]["y"]
+		for ci in cells.size():
+			var c: Vector2 = cells[ci]
+			var jit := Vector3(
+				float(_hash2(h + ci, li) % 5 - 2) * 0.02,
+				float(_hash2(li + 3, h + ci) % 5 - 2) * 0.03,
+				float(_hash2(ci + 5, li + h) % 5 - 2) * 0.02)
+			var pos := base + Vector3(c.x * cube_step, ly, c.y * cube_step) + jit
+			var tone := hi if (li > 0 or _hash2(h + ci * 11, li + 2) % 3 == 0) else lo
+			if not _tree_leaf_xf.has(tone):
+				_tree_leaf_xf[tone] = []
+			_tree_leaf_xf[tone].append(Transform3D(Basis().scaled(Vector3(s, s, s)), pos))
+	_tree_trunk_xf.append(Transform3D(Basis().scaled(Vector3(s, s, s)), base + Vector3(0, 0.22 * s, 0)))
+	# 접지 그림자(태양 방향으로 살짝 오프셋) — 라이트 그림자 비의존이라 전 렌더러 동일.
+	_tree_shadow_xf.append(Transform3D(Basis().scaled(Vector3(s, 1.0, s)), base + Vector3(0.10 * s, 0.012, -0.06 * s)))
 
-	# 빌보드 나무 스프라이트(있으면). 없으면 아래 프리미티브 폴백.
-	var sprite := CharacterMesh.build_billboard("res://scripts/gen/props/tree.png", 1.8)
-	if sprite != null:
-		root.add_child(sprite)
-		# 나무 실루엣 그림자(바닥에 투영). 정적이라 1회 생성.
-		var shadow := CharacterMesh.make_sprite_shadow(sprite.texture, 1.8)
-		if shadow != null:
-			root.add_child(shadow)
+# 누적된 나무 큐브를 잎 톤별 MultiMesh로 방출. _build_edge_forest 끝에서 1회 호출.
+func _flush_trees() -> void:
+	if _tree_trunk_xf.is_empty():
 		return
+	var leaf := BoxMesh.new()
+	leaf.size = Vector3(0.44, 0.38, 0.44)
+	for tone in _tree_leaf_xf:
+		_multimesh_layer(_mat(tone), leaf, _tree_leaf_xf[tone])
+	var trunk := BoxMesh.new()
+	trunk.size = Vector3(0.16, 0.46, 0.16)
+	_multimesh_layer(_mat(Color(0.36, 0.25, 0.15)), trunk, _tree_trunk_xf)
+	# 접지 그림자: 닫힌 원기둥(옆면·밑면 = 투명 패스 낭비) 대신 윗면만 있는 평면 디스크.
+	_multimesh_layer(_shadow_mat(), _disc_mesh(0.52, 10), _tree_shadow_xf)
+	_tree_leaf_xf = {}
+	_tree_trunk_xf = []
+	_tree_shadow_xf = []
 
-	var trunk := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.09
-	cyl.bottom_radius = 0.13
-	cyl.height = 0.5
-	trunk.mesh = cyl
-	trunk.material_override = _mat(Color(0.40, 0.28, 0.17))
-	trunk.position = Vector3(0, 0.25, 0)
-	root.add_child(trunk)
+# 정적 데코용 부드러운 접지 그림자 머티리얼(반투명·unshaded).
+func _shadow_mat() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.06, 0.10, 0.05, 0.38)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED  # 단층 평면 디스크 — 와인딩 무관 표시(추가 프래그먼트 없음)
+	return m
 
-	# 둥근 잎 덩어리 2단 (mokup의 동글동글한 나무).
-	var lower := MeshInstance3D.new()
-	var s1 := SphereMesh.new()
-	s1.radius = 0.34
-	s1.height = 0.55
-	lower.mesh = s1
-	lower.material_override = _mat(Color(0.24, 0.49, 0.24))
-	lower.position = Vector3(0, 0.62, 0)
-	root.add_child(lower)
+# 위를 향한 n각 평면 디스크(삼각 팬) — 반투명 접지 그림자용. 원기둥과 달리 보이지 않는
+# 옆면/밑면 지오메트리가 없어 투명 패스의 정점·프래그먼트 낭비가 없다(모바일 타일 GPU 배려).
+static func _disc_mesh(radius: float, segments: int) -> ArrayMesh:
+	var pts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var idx := PackedInt32Array()
+	pts.append(Vector3.ZERO)
+	normals.append(Vector3.UP)
+	for i in segments:
+		var a := TAU * float(i) / float(segments)
+		pts.append(Vector3(cos(a) * radius, 0.0, sin(a) * radius))
+		normals.append(Vector3.UP)
+	for i in segments:
+		idx.append(0)
+		idx.append(1 + ((i + 1) % segments))
+		idx.append(1 + i)
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = pts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
-	var upper := MeshInstance3D.new()
-	var s2 := SphereMesh.new()
-	s2.radius = 0.24
-	s2.height = 0.42
-	upper.mesh = s2
-	upper.material_override = _mat(Color(0.33, 0.60, 0.30))
-	upper.position = Vector3(0, 0.95, 0)
-	root.add_child(upper)
-	# 결정론적 살짝 회전으로 단조로움 제거.
-	root.rotation.y = float(h % 360) * 0.0174533
+# 강의 가터 열(x4-5/14-15)에 수련잎 + 드문 분홍 수련꽃 — 목업의 강가 액센트.
+# 다리 칸은 피하고, 물 면(-0.10)보다 살짝 위에 뜬다. 통나무 밑면(y≈-0.18)이 패드 깊이 밴드와
+# 겹치므로 통나무가 패드 위로 지나가며 잠깐 가린다(부감 카메라에선 자연스러운 차폐). 무충돌.
+func _build_lily_pads() -> void:
+	var pad := CylinderMesh.new()
+	pad.top_radius = 0.20
+	pad.bottom_radius = 0.20
+	pad.height = 0.035
+	pad.radial_segments = 6
+	var bloom := SphereMesh.new()
+	bloom.radius = 0.085
+	bloom.height = 0.13
+	var pad_xf: Array = []
+	var bloom_xf: Array = []
+	for band in LaneConfig.RIVER_BANDS:
+		for z in range(band.x, band.y + 1):
+			for x in [4, 5, GridUtil.COLS - 5, GridUtil.COLS - 4]:
+				if LaneConfig.is_bridge_col(x):
+					continue
+				var h := _hash2(x * 13 + 2, z * 11 + 4)
+				if h % 4 != 0:
+					continue
+				var pos := GridUtil.cell_to_world(x, z, -0.085) + Vector3(float(h % 5 - 2) * 0.14, 0.0, float((h / 5) % 5 - 2) * 0.14)
+				pad_xf.append(Transform3D(Basis.from_euler(Vector3(0, float(h % 7) * 0.5, 0)), pos))
+				if h % 3 == 0:
+					bloom_xf.append(Transform3D(Basis(), pos + Vector3(0.05, 0.06, 0.03)))
+	_multimesh_layer(_mat(Color(0.16, 0.46, 0.22)), pad, pad_xf)
+	_multimesh_layer(_mat(Color(0.95, 0.55, 0.75), Color(0.30, 0.10, 0.18), 0.25), bloom, bloom_xf)
+
+# 목업의 미드필드 소품 세트 — 길가 포장마차/돌가마/노점/손수레 + 울타리 러너.
+# 전부 시각 전용(무충돌·규칙 불변), 가시 밴드 x∈[4,15], 중앙 통로 x8-10·강 행은 비운다.
+# 배치는 FIELD_PROPS 표(단일 진실)가 정의: 대형 소품은 shift로 액터 칸 중심을 비우고,
+# 잔디 산포 패스(숲/잔풀·조약돌/꽃)는 표에서 유도된 _prop_reserved 칸을 건너뛴다.
+# 바퀴/짐상자/말뚝/가로대는 _flush_field_props가 MultiMesh로 배칭(드로우콜 ~50 → ~23).
+func _build_field_props() -> void:
+	for p in FIELD_PROPS:
+		var c: Vector2i = p["cell"]
+		var shift := float(p.get("shift", 0.0))
+		match p["kind"]:
+			"wagon": _make_wagon(c.x, c.y, shift)
+			"kiln": _make_kiln(c.x, c.y, shift)
+			"stand": _make_stand(c.x, c.y, shift)
+			"cart": _make_cart(c.x, c.y, shift)
+			"fence_x": _make_fence_x(c.x, c.y, int(p.get("span", 2)))
+	_flush_field_props()
+
+func _make_wagon(cx: int, cz: int, shift: float) -> void:
+	# 포장마차(목업 좌측 길가) — 나무 짐칸 + 크림 캔버스 3단 캐노피 + 바퀴 4 + 끌채.
+	# shift로 칸 중심을 비워, 그 칸에 선 액터가 캐노피에 감싸여 안 보이는 일을 막는다.
+	var root := Node3D.new()
+	root.position = GridUtil.cell_to_world(cx, cz, 0.0) + Vector3(shift, 0.0, 0.0)
+	root.rotation.y = 0.06
+	add_child(root)
+	var body := MeshInstance3D.new()
+	var bb := BoxMesh.new()
+	bb.size = Vector3(1.02, 0.30, 0.62)
+	body.mesh = bb
+	body.material_override = _mat(WOOD)
+	body.position = Vector3(0, 0.34, 0)
+	root.add_child(body)
+	var canopy_sizes := [Vector3(1.04, 0.20, 0.64), Vector3(0.96, 0.16, 0.58), Vector3(0.74, 0.12, 0.50)]
+	var cy := 0.58
+	for csize in canopy_sizes:
+		var seg := MeshInstance3D.new()
+		var sb := BoxMesh.new()
+		sb.size = csize
+		seg.mesh = sb
+		seg.material_override = _mat(CREAM)
+		seg.position = Vector3(0, cy, 0)
+		root.add_child(seg)
+		cy += csize.y * 0.82
+	# 바퀴 4개는 공용 단위 원기둥 MultiMesh로 배칭(_flush_field_props) — 월드 변환을 직접 쌓는다.
+	var root_xf := Transform3D(Basis.from_euler(Vector3(0, root.rotation.y, 0)), root.position)
+	for side in [-1.0, 1.0]:
+		for fx in [-0.34, 0.34]:
+			_prop_wheel_xf.append(root_xf * Transform3D(
+				Basis.from_euler(Vector3(PI / 2, 0, 0)) * Basis.from_scale(Vector3(0.17, 0.07, 0.17)),
+				Vector3(fx, 0.17, side * 0.36)))
+	var shaft := MeshInstance3D.new()
+	var shb := BoxMesh.new()
+	shb.size = Vector3(0.46, 0.05, 0.07)
+	shaft.mesh = shb
+	shaft.material_override = _mat(DARK_WOOD)
+	shaft.position = Vector3(0.72, 0.24, 0.10)
+	shaft.rotation_degrees = Vector3(0, 0, -8)
+	root.add_child(shaft)
+
+func _make_kiln(cx: int, cz: int, shift: float) -> void:
+	# 돌가마(목업 우측) — 석재 몸통 + 돔 + 굴뚝 + 발광 아궁이 + 주황 라이트 스필.
+	# shift로 칸 중심을 비워, 스폰된 적이 가마 몸통에 완전히 숨지 않게 한다.
+	var root := Node3D.new()
+	root.position = GridUtil.cell_to_world(cx, cz, 0.0) + Vector3(shift, 0.0, 0.0)
+	add_child(root)
+	var stone := _mat(Color(0.58, 0.56, 0.54))
+	var stone_d := _mat(Color(0.46, 0.44, 0.43))
+	var parts := [
+		[Vector3(0.95, 0.55, 0.85), Vector3(0, 0.28, 0), stone],
+		[Vector3(0.72, 0.42, 0.64), Vector3(0, 0.76, 0), stone_d],
+		[Vector3(0.26, 0.46, 0.26), Vector3(0.10, 1.18, -0.10), stone_d],
+		[Vector3(0.46, 0.36, 0.06), Vector3(0, 0.30, 0.44), _mat(Color(0.28, 0.26, 0.25))],
+	]
+	for p in parts:
+		var mi := MeshInstance3D.new()
+		var mb := BoxMesh.new()
+		mb.size = p[0]
+		mi.mesh = mb
+		mi.material_override = p[2]
+		mi.position = p[1]
+		root.add_child(mi)
+	var fire := MeshInstance3D.new()
+	var fb := BoxMesh.new()
+	fb.size = Vector3(0.32, 0.24, 0.05)
+	fire.mesh = fb
+	fire.material_override = _mat(Color(1.0, 0.55, 0.15), Color(1.0, 0.42, 0.08), 3.2)
+	fire.position = Vector3(0, 0.28, 0.47)
+	root.add_child(fire)
+	var glow := OmniLight3D.new()
+	glow.light_color = Color(1.0, 0.60, 0.25)
+	glow.light_energy = 1.5
+	glow.omni_range = 2.8
+	glow.position = Vector3(0, 0.5, 0.7)
+	root.add_child(glow)
+
+func _make_stand(cx: int, cz: int, shift: float) -> void:
+	# 대장간 노점(파란 차양 + 작업대 + 모루) — 목업 우측 스트립. shift로 칸 중심을 비운다.
+	var root := Node3D.new()
+	root.position = GridUtil.cell_to_world(cx, cz, 0.0) + Vector3(shift, 0.0, 0.0)
+	add_child(root)
+	var wood := _mat(WOOD)
+	var table := MeshInstance3D.new()
+	var tb := BoxMesh.new()
+	tb.size = Vector3(0.72, 0.30, 0.44)
+	table.mesh = tb
+	table.material_override = wood
+	table.position = Vector3(0, 0.15, 0)
+	root.add_child(table)
+	for px in [-0.30, 0.30]:
+		var post := MeshInstance3D.new()
+		var pb := BoxMesh.new()
+		pb.size = Vector3(0.08, 0.64, 0.08)
+		post.mesh = pb
+		post.material_override = wood
+		post.position = Vector3(px, 0.32, -0.14)
+		root.add_child(post)
+	var awning := MeshInstance3D.new()
+	var ab := BoxMesh.new()
+	ab.size = Vector3(0.88, 0.05, 0.56)
+	awning.mesh = ab
+	awning.material_override = _mat(Color(0.25, 0.45, 0.75))
+	awning.position = Vector3(0, 0.68, 0.04)
+	awning.rotation_degrees = Vector3(14, 0, 0)
+	root.add_child(awning)
+	var stump := MeshInstance3D.new()
+	var sc := CylinderMesh.new()
+	sc.top_radius = 0.12
+	sc.bottom_radius = 0.13
+	sc.height = 0.22
+	sc.radial_segments = 8  # 기본 64각은 낭비 — 소품 톤엔 8각이면 충분
+	stump.mesh = sc
+	stump.material_override = _mat(Color(0.46, 0.32, 0.19))
+	stump.position = Vector3(0.52, 0.11, 0.24)
+	root.add_child(stump)
+	var anvil := MeshInstance3D.new()
+	var avb := BoxMesh.new()
+	avb.size = Vector3(0.30, 0.12, 0.12)
+	anvil.mesh = avb
+	anvil.material_override = _mat(Color(0.25, 0.26, 0.30))
+	anvil.position = Vector3(0.52, 0.28, 0.24)
+	root.add_child(anvil)
+
+func _make_cart(cx: int, cz: int, shift: float) -> void:
+	# 손수레(두 번째 길) — 상자 실린 오픈 카트 + 바퀴 2 + 손잡이. shift로 칸 중심을 비운다.
+	var root := Node3D.new()
+	root.position = GridUtil.cell_to_world(cx, cz, 0.0) + Vector3(shift, 0.0, 0.0)
+	root.rotation.y = -0.1
+	add_child(root)
+	var body := MeshInstance3D.new()
+	var bb := BoxMesh.new()
+	bb.size = Vector3(0.66, 0.22, 0.46)
+	body.mesh = bb
+	body.material_override = _mat(WOOD)
+	body.position = Vector3(0, 0.34, 0)
+	root.add_child(body)
+	# 짐 상자 2개·바퀴 2개는 공용 단위 메시 MultiMesh로 배칭(_flush_field_props).
+	var root_xf := Transform3D(Basis.from_euler(Vector3(0, root.rotation.y, 0)), root.position)
+	var sizes := [Vector3(0.30, 0.28, 0.30), Vector3(0.22, 0.20, 0.22)]
+	var offs := [Vector3(-0.10, 0.59, 0.02), Vector3(0.16, 0.55, -0.06)]
+	for i in 2:
+		_prop_crate_xf.append(root_xf * Transform3D(Basis.from_scale(sizes[i]), offs[i]))
+	for side in [-1.0, 1.0]:
+		_prop_wheel_xf.append(root_xf * Transform3D(
+			Basis.from_euler(Vector3(PI / 2, 0, 0)) * Basis.from_scale(Vector3(0.16, 0.06, 0.16)),
+			Vector3(0, 0.16, side * 0.27)))
+	for side in [-1.0, 1.0]:
+		var handle := MeshInstance3D.new()
+		var hb := BoxMesh.new()
+		hb.size = Vector3(0.40, 0.04, 0.05)
+		handle.mesh = hb
+		handle.material_override = _mat(DARK_WOOD)
+		handle.position = Vector3(-0.48, 0.30, side * 0.14)
+		handle.rotation_degrees = Vector3(0, 0, 18)
+		root.add_child(handle)
+
+func _make_fence_x(cx: int, cz: int, count: int) -> void:
+	# x축으로 이어지는 말뚝 울타리(목업의 길가·시작 지대 프레이밍). _make_fence의 x축 변형.
+	# 노드 대신 배칭 누적기에 쌓는다 — 전 러너의 말뚝/가로대가 MultiMesh 2드로우로 묶인다.
+	var base := GridUtil.cell_to_world(cx, cz, 0.0)
+	for i in count:
+		_prop_post_xf.append(Transform3D(Basis(), base + Vector3(float(i), 0.21, 0)))
+	_prop_rail_xf.append(Transform3D(
+		Basis.from_scale(Vector3(float(count - 1) + 0.1, 1.0, 1.0)),  # 단위 가로대를 러너 길이로 x스케일
+		base + Vector3(float(count - 1) * 0.5, 0.30, 0)))
+
+# 누적된 소품 공용 파츠를 MultiMesh로 방출(_build_field_props 끝에서 1회 호출).
+# 동일 형상은 단위 메시 1개를 공유하고 인스턴스 변환의 스케일로 변주한다(드로우콜 절감).
+func _flush_field_props() -> void:
+	var wheel := CylinderMesh.new()  # 단위 바퀴 — 마차 4 + 손수레 2 → 1드로우
+	wheel.top_radius = 1.0
+	wheel.bottom_radius = 1.0
+	wheel.height = 1.0
+	wheel.radial_segments = 8  # 기본 64각은 낭비 — 소품 톤엔 8각이면 충분
+	_multimesh_layer(_mat(DARK_WOOD), wheel, _prop_wheel_xf)
+	var crate := BoxMesh.new()  # 단위 상자 — 손수레 짐 2 → 1드로우
+	crate.size = Vector3.ONE
+	_multimesh_layer(_mat(Color(0.62, 0.45, 0.26)), crate, _prop_crate_xf)
+	var post := BoxMesh.new()  # 울타리 말뚝 전체 → 1드로우
+	post.size = Vector3(0.1, 0.42, 0.1)
+	_multimesh_layer(_mat(WOOD), post, _prop_post_xf)
+	var rail := BoxMesh.new()  # 단위 길이 가로대(러너 길이만큼 x스케일) → 1드로우
+	rail.size = Vector3(1.0, 0.08, 0.06)
+	_multimesh_layer(_mat(WOOD), rail, _prop_rail_xf)
+	_prop_wheel_xf = []
+	_prop_crate_xf = []
+	_prop_post_xf = []
+	_prop_rail_xf = []
 
 func _build_portal() -> void:
 	# 끝 행 중앙의 복셀 포탈(골) — mokup1 스타일 풀 코드-빌드(빌보드 미사용):
