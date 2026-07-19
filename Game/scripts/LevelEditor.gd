@@ -5,6 +5,8 @@ extends CanvasLayer
 # 보드 미리보기, 즉시 플레이테스트.
 
 const BoardPreviewScript := preload("res://scripts/LevelBoardPreview.gd")
+const StageStateScript := preload("res://scripts/StageState.gd")  # static 헬퍼에서 autoload 대신 참조
+const UNDO_LIMIT := 50
 
 const RIVER_ROWS := [6, 7, 17, 18]
 const PIN_MSG := "레벨 1은 테스트 계약으로 고정: spawn 3.0 / max 4 / broken [17,18]"
@@ -19,9 +21,12 @@ const PRESSURE_MAX := 20.0 / 0.3
 
 var _data: Dictionary = {}
 var _sel := 0
-var _undo: Array[String] = []
-var _redo: Array[String] = []
+var _undo: Array[Dictionary] = []  # 엔트리 형식은 make_undo_entry() 참조
+var _redo: Array[Dictionary] = []
 var _rendering := false
+var _drag_active := false          # 슬라이더 드래그 제스처 진행 중
+var _drag_snapshot := ""           # 드래그 시작 시점 _data 스냅샷("" = 없음)
+var _confirm_action := Callable()  # _confirm 다이얼로그 확인 시 실행할 동작
 
 var _source_label: Label
 var _status: Label
@@ -38,13 +43,29 @@ var _up_btn: Button
 var _down_btn: Button
 var _save_btn: Button
 var _play_btn: Button
+var _confirm: ConfirmationDialog
 
 func _ready() -> void:
 	get_tree().paused = false
 	AudioManager.play_bgm("lobby")
-	_data = StageState.editable_data()
+	# 플레이테스트 왕복이면 스태시된 초안을 이어서 편집한다(미저장 편집 유실 방지).
+	var draft := StageState.take_editor_draft()
+	if draft.is_empty():
+		_data = StageState.editable_data()
+	else:
+		_data = draft["data"] as Dictionary
+		_sel = clampi(int(draft.get("sel", 0)), 0, maxi(_levels().size() - 1, 0))
+	# Android 뒤로가기를 앱 종료 대신 확인 다이얼로그로 라우팅한다(_notification 참조).
+	get_tree().quit_on_go_back = false
 	_build_ui()
 	_render_all()
+
+func _exit_tree() -> void:
+	get_tree().quit_on_go_back = true
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_go_title()
 
 func level_count() -> int:
 	return _levels().size()
@@ -175,6 +196,16 @@ func _build_ui() -> void:
 	ar2.add_child(_big_button("스테이지 선택", _go_stage_select, MenuUI.BLUE))
 	ar2.add_child(_big_button("타이틀", _go_title, MenuUI.BLUE))
 
+	# 파괴적 동작(기본값 복원)·미저장 이탈 공용 확인 다이얼로그.
+	_confirm = ConfirmationDialog.new()
+	_confirm.title = "확인"
+	_confirm.cancel_button_text = "취소"
+	_confirm.get_label().add_theme_font_size_override("font_size", 28)
+	_confirm.get_ok_button().add_theme_font_size_override("font_size", 26)
+	_confirm.get_cancel_button().add_theme_font_size_override("font_size", 26)
+	_confirm.confirmed.connect(_on_confirm_accepted)
+	add_child(_confirm)
+
 func _panel(rect: Rect2, color: Color) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.add_theme_stylebox_override("panel", MenuUI.box(color, 24, Color(1, 1, 1, 0.14), 2))
@@ -230,9 +261,17 @@ func _param_row(key: String) -> HBoxContainer:
 	sl.max_value = float(spec["max"])
 	sl.step = float(spec["step"])
 	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# 드래그 1제스처 = undo 1엔트리: 시작 시점 스냅샷을 첫 변경 틱에서만 push한다.
+	# (틱마다 push하면 풀 드래그 한 번에 50칸 히스토리가 전부 증발했다.)
+	sl.drag_started.connect(func() -> void:
+		_drag_active = true
+		_drag_snapshot = JSON.stringify(_data))
+	sl.drag_ended.connect(func(_value_changed: bool) -> void:
+		_drag_active = false
+		_drag_snapshot = "")
 	sl.value_changed.connect(func(v: float, k: String = key) -> void:
 		if _rendering: return
-		_push_undo()
+		_push_slider_undo()
 		_set_param(k, v)
 		_refresh_live())
 	row.add_child(sl)
@@ -329,29 +368,99 @@ func _update_buttons() -> void:
 	_save_btn.disabled = has_err
 	_play_btn.disabled = has_err
 
+# undo/redo 엔트리: {"data": _data의 JSON, "persist": null 또는 StageState.persist_snapshot()}.
+# persist가 실린 엔트리는 복원 시 user:// 커스텀 파일 상태까지 함께 되돌린다 —
+# 기본값 복원(파일 삭제)을 Undo가 실제로 복구하지 못하는 "가짜 Undo"를 금지한다.
+static func make_undo_entry(data_json: String, persist_state: Variant = null) -> Dictionary:
+	return {"data": data_json, "persist": persist_state}
+
+# 되돌릴 엔트리가 영속 상태를 나르면 역방향 엔트리도 현재 영속 상태를 나른다
+# (undo↔redo 대칭: 리셋을 undo한 뒤 redo하면 파일도 다시 지워진다).
+static func inverse_undo_entry(entry: Dictionary, current_data_json: String, current_persist: Variant) -> Dictionary:
+	return {"data": current_data_json, "persist": current_persist if entry.get("persist") != null else null}
+
+# 슬라이더 값 변경 1틱의 undo 정책(순수 함수): 드래그 밖(클릭 점프·키보드)은 즉시
+# push, 드래그 중 첫 틱은 드래그 시작 스냅샷을 push, 이후 틱은 push 없음 —
+# 제스처당 undo 1엔트리로 코얼레싱해 50칸 히스토리 증발을 막는다.
+static func slider_undo_action(drag_active: bool, snapshot_pending: bool) -> String:
+	if not drag_active:
+		return "push_now"
+	return "push_snapshot" if snapshot_pending else "skip"
+
+# 더티 판정용 정규화 JSON: parse_levels_array 정규화(int/float 왕복 차이·다리 정렬)를
+# 거쳐 비교한다. 검증 불가 상태는 그 자체로 저장본과 다르므로 원문에 표식을 붙인다.
+static func canonical_levels_json(levels: Array) -> String:
+	var result: Dictionary = StageStateScript.parse_levels_array(levels)
+	if String(result["error"]) != "":
+		return "!invalid:" + JSON.stringify(levels)
+	return JSON.stringify(result["levels"])
+
+func _is_dirty() -> bool:
+	return canonical_levels_json(_levels()) != canonical_levels_json(StageState.stages())
+
 func _push_undo() -> void:
 	if _rendering:
 		return
-	_undo.append(JSON.stringify(_data))
-	if _undo.size() > 50:
+	_push_entry(make_undo_entry(JSON.stringify(_data)))
+
+func _push_entry(entry: Dictionary) -> void:
+	_undo.append(entry)
+	if _undo.size() > UNDO_LIMIT:
 		_undo.pop_front()
 	_redo.clear()
+
+func _push_slider_undo() -> void:
+	match slider_undo_action(_drag_active, _drag_snapshot != ""):
+		"push_now":
+			_push_undo()
+		"push_snapshot":
+			_push_entry(make_undo_entry(_drag_snapshot))
+			_drag_snapshot = ""
 
 func _undo_action() -> void:
 	if _undo.is_empty():
 		return
-	_redo.append(JSON.stringify(_data))
-	_data = JSON.parse_string(_undo.pop_back())
-	_sel = clampi(_sel, 0, _levels().size() - 1)
-	_render_all()
+	var entry: Dictionary = _undo.pop_back()
+	_redo.append(inverse_undo_entry(entry, JSON.stringify(_data), StageState.persist_snapshot()))
+	_apply_history_entry(entry)
 
 func _redo_action() -> void:
 	if _redo.is_empty():
 		return
-	_undo.append(JSON.stringify(_data))
-	_data = JSON.parse_string(_redo.pop_back())
+	var entry: Dictionary = _redo.pop_back()
+	_undo.append(inverse_undo_entry(entry, JSON.stringify(_data), StageState.persist_snapshot()))
+	_apply_history_entry(entry)
+
+func _apply_history_entry(entry: Dictionary) -> void:
+	_data = JSON.parse_string(String(entry["data"]))
+	var persist_err := ""
+	var p: Variant = entry.get("persist")
+	if p != null:
+		persist_err = StageState.restore_persist_snapshot(p as Dictionary)
 	_sel = clampi(_sel, 0, _levels().size() - 1)
 	_render_all()
+	if persist_err != "":
+		_set_status_error("파일 복원 실패: " + persist_err)
+
+# ── 확인 다이얼로그(파괴적 동작·미저장 이탈 공용) ──────────────────────────
+func _ask_confirm(text: String, ok_text: String, action: Callable) -> void:
+	_confirm.dialog_text = text
+	_confirm.ok_button_text = ok_text
+	_confirm_action = action
+	_confirm.popup_centered()
+
+func _on_confirm_accepted() -> void:
+	var action := _confirm_action
+	_confirm_action = Callable()
+	if action.is_valid():
+		action.call()
+
+# 더티(미저장 편집)면 확인 후에만 나간다 — 한 번의 탭으로 무경고 폐기 금지.
+func _confirm_leave_then(leave: Callable) -> void:
+	if not _is_dirty():
+		leave.call()
+		return
+	_ask_confirm("저장하지 않은 변경이 있습니다.\n나가면 편집 내용이 사라집니다.", "나가기", leave)
 
 func _set_param(key: String, v: float) -> void:
 	var spec: Dictionary = PARAMS[key]
@@ -438,11 +547,14 @@ func _save_custom() -> void:
 func _playtest() -> void:
 	if not _can_apply("플레이테스트"):
 		return
-	var err := StageState.replace_levels(_levels().duplicate(true), false)
+	# 샌드박스 시작: 세션(레벨/선택/소스)과 세이브를 스냅샷 — Main을 떠나는 순간
+	# StageState가 자동 복원하므로 초안이 세션·진행도(코인/해금/BEST)를 오염시키지 않는다.
+	var err := StageState.begin_editor_playtest(_levels().duplicate(true), _sel)
 	if err != "":
 		_set_status_error("적용 실패: " + err)
 		return
-	StageState.select(_sel)
+	# 초안 스태시: 플레이테스트에서 돌아와 에디터를 다시 열면 미저장 편집을 이어간다.
+	StageState.stash_editor_draft(_data.duplicate(true), _sel)
 	AudioManager.sfx("button")
 	get_tree().change_scene_to_file("res://Main.tscn")
 
@@ -450,8 +562,18 @@ func _copy_json() -> void:
 	DisplayServer.clipboard_set(JSON.stringify({"version": 1, "levels": _levels()}, "  ") + "\n")
 	_set_status_ok("JSON을 클립보드에 복사했습니다")
 
+# 파일 삭제를 동반하는 파괴적 동작 — 반드시 확인을 거치고, undo 엔트리에 영속
+# 스냅샷을 실어 Undo가 user://levels_custom.json까지 실제로 복구하게 한다.
 func _reset_builtin() -> void:
-	_push_undo()
+	var msg := "기본 levels.json으로 복원할까요?"
+	if StageState.is_custom_active():
+		msg += "\n저장된 커스텀 레벨 파일(user://levels_custom.json)이 삭제됩니다.\n↩ Undo가 파일까지 복구합니다."
+	else:
+		msg += "\n현재 편집 내용은 ↩ Undo로 되돌릴 수 있습니다."
+	_ask_confirm(msg, "복원", _do_reset_builtin)
+
+func _do_reset_builtin() -> void:
+	_push_entry(make_undo_entry(JSON.stringify(_data), StageState.persist_snapshot()))
 	StageState.clear_custom_levels()
 	_data = StageState.editable_data()
 	_sel = 0
@@ -460,11 +582,13 @@ func _reset_builtin() -> void:
 
 func _go_stage_select() -> void:
 	AudioManager.sfx("button")
-	get_tree().change_scene_to_file("res://StageSelect.tscn")
+	_confirm_leave_then(func() -> void:
+		get_tree().change_scene_to_file("res://StageSelect.tscn"))
 
 func _go_title() -> void:
 	AudioManager.sfx("button")
-	get_tree().change_scene_to_file("res://Title.tscn")
+	_confirm_leave_then(func() -> void:
+		get_tree().change_scene_to_file("res://Title.tscn"))
 
 func _can_apply(action: String) -> bool:
 	var errs := _validate_editor_data()

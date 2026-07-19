@@ -49,6 +49,13 @@ func reload_levels() -> void:
 	_levels = _load_levels()
 	current = clampi(current, 0, count() - 1)
 
+# user:// 영속 경로(커스텀 레벨 파일) 사용 가능 여부. 헤드리스 셀프테스트는 읽기뿐
+# 아니라 쓰기·삭제에서도 user:// 에디터 파일을 절대 건드리지 않는다 — 테스트가
+# 개발자의 실제 커스텀 파일을 오염시키거나 그 존재에 의존하지 않게, 읽기 가드와
+# 동일한 기준을 모든 영속 경로에 적용한다.
+func _persist_allowed() -> bool:
+	return DisplayServer.get_name() != "headless"
+
 # levels.json을 파싱·검증한다. 스키마가 조금이라도 불량이면 [] 반환 → 전체 폴백
 # (일부만 적용된 어중간한 레벨 목록을 만들지 않는다).
 func _load_levels() -> Array:
@@ -56,7 +63,7 @@ func _load_levels() -> Array:
 	_source_path = "fallback"
 	# 인게임 에디터 저장본은 플레이어 빌드에서만 자동 채택한다. 헤드리스 셀프테스트는
 	# 사용자 user:// 상태에 오염되지 않아야 하므로 res:// 정본만 본다.
-	if DisplayServer.get_name() != "headless" and FileAccess.file_exists(CUSTOM_LEVELS_PATH):
+	if _persist_allowed() and FileAccess.file_exists(CUSTOM_LEVELS_PATH):
 		var custom := _load_levels_from_path(CUSTOM_LEVELS_PATH)
 		if not custom.is_empty():
 			_custom_active = true
@@ -170,12 +177,17 @@ func replace_levels(raw_levels: Array, persist: bool = false) -> String:
 		return err
 	_levels = (result["levels"] as Array).duplicate(true)
 	current = clampi(current, 0, count() - 1)
-	if persist:
+	if persist and _persist_allowed():
 		var save_err := _write_custom_levels(_levels)
 		if save_err != "":
 			return save_err
 		_custom_active = true
 		_source_path = CUSTOM_LEVELS_PATH
+	elif persist:
+		# 헤드리스: 파일을 쓰지 않았으므로 커스텀 활성으로 표시하지도 않는다.
+		# (표시하면 같은 프로세스의 reload_levels()와 모순되는 상태 쌍이 된다.)
+		_custom_active = false
+		_source_path = "runtime://headless-nopersist"
 	else:
 		_custom_active = false
 		_source_path = "runtime://level-editor-preview"
@@ -190,10 +202,101 @@ func _write_custom_levels(levels: Array) -> String:
 	return ""
 
 func clear_custom_levels() -> void:
-	var da := DirAccess.open("user://")
-	if da != null and da.file_exists("levels_custom.json"):
-		da.remove("levels_custom.json")
+	if _persist_allowed():
+		var da := DirAccess.open(CUSTOM_LEVELS_PATH.get_base_dir())
+		if da != null and da.file_exists(CUSTOM_LEVELS_PATH.get_file()):
+			da.remove(CUSTOM_LEVELS_PATH.get_file())
 	reload_levels()
+
+# ── 에디터 영속 스냅샷: undo가 커스텀 파일 상태까지 되돌릴 수 있게 한다 ────
+# 파괴적 작업(기본값 복원 = 파일 삭제) 직전에 persist_snapshot()을 캡처해 에디터
+# undo 엔트리에 싣고, undo/redo 시 restore_persist_snapshot()으로 in-memory 레벨과
+# user://levels_custom.json을 함께 복원한다. Undo 버튼이 파일 삭제를 되돌리지 못하는
+# "가짜 Undo"(조용한 데이터 유실)를 막는 장치다.
+func persist_snapshot() -> Dictionary:
+	return {"active": _custom_active, "levels": stages().duplicate(true)}
+
+func restore_persist_snapshot(snap: Dictionary) -> String:
+	if bool(snap.get("active", false)):
+		return replace_levels((snap.get("levels", []) as Array).duplicate(true), true)
+	clear_custom_levels()
+	return ""
+
+# ── 에디터 플레이테스트 샌드박스 ─────────────────────────────────────────
+# 플레이테스트는 세션도 세이브도 오염시키면 안 된다: 시작 시 레벨/선택/소스와
+# SaveManager 상태를 스냅샷하고, root에 Main/LevelEditor 외 씬이 진입하는 순간
+# (그 씬의 _ready 전) 자동 복원한다. 플레이 중 커밋된 해금/코인/BEST까지 시작
+# 시점으로 되돌려, 미저장 초안 플레이가 진행도를 쓰거나 스테이지 잠금을 우회하지
+# 못한다. 한계: 모바일 강제 킬처럼 종료 알림 없이 죽는 경우의 커밋은 복원 불가.
+var _playtest_backup: Dictionary = {}
+var _editor_draft: Dictionary = {}  # 플레이테스트 왕복 간 에디터 초안 보존(미저장 편집 유실 방지)
+
+func begin_editor_playtest(raw_levels: Array, index: int) -> String:
+	end_editor_playtest()  # 방어: 중첩 시작이면 이전 스냅샷부터 복원
+	var backup := {
+		"levels": _levels.duplicate(true),
+		"current": current,
+		"custom_active": _custom_active,
+		"source_path": _source_path,
+		# SaveManager에는 상태 export/import API가 없어 _data를 직접 스냅샷한다
+		# (LogicTests의 세이브 원복과 같은 패턴). API가 생기면 그쪽으로 교체할 것.
+		"save_data": (SaveManager._data as Dictionary).duplicate(true),
+	}
+	var err := replace_levels(raw_levels, false)
+	if err != "":
+		return err
+	_playtest_backup = backup
+	select(index)
+	if not get_tree().node_added.is_connected(_on_playtest_scene_gate):
+		get_tree().node_added.connect(_on_playtest_scene_gate)
+	return ""
+
+func is_editor_playtest() -> bool:
+	return not _playtest_backup.is_empty()
+
+func end_editor_playtest() -> void:
+	if _playtest_backup.is_empty():
+		return
+	var backup := _playtest_backup
+	_playtest_backup = {}
+	if get_tree().node_added.is_connected(_on_playtest_scene_gate):
+		get_tree().node_added.disconnect(_on_playtest_scene_gate)
+	_levels = (backup["levels"] as Array)
+	_custom_active = bool(backup["custom_active"])
+	_source_path = String(backup["source_path"])
+	current = clampi(int(backup["current"]), 0, count() - 1)
+	var save_snap: Dictionary = backup["save_data"]
+	if JSON.stringify(SaveManager._data) != JSON.stringify(save_snap):
+		SaveManager._data = save_snap.duplicate(true)
+		SaveManager.save()
+
+# 플레이테스트 이탈 감지: root에 Main/LevelEditor 외 씬 루트가 들어오면 그 씬의
+# _ready가 돌기 전에 복원한다(StageSelect 카드가 초안 레벨 수로 그려지는 것 방지).
+func _on_playtest_scene_gate(node: Node) -> void:
+	if _playtest_backup.is_empty():
+		return
+	if node.get_parent() != get_tree().root:
+		return
+	var p := node.scene_file_path
+	if p.is_empty() or p == "res://Main.tscn" or p == "res://LevelEditor.tscn":
+		return
+	end_editor_playtest()
+
+func _notification(what: int) -> void:
+	# 데스크톱 창 닫기 등 정상 종료 경로에서도 세이브 복원을 보장한다.
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		end_editor_playtest()
+
+# ── 에디터 초안 스태시: 플레이테스트 왕복에서 미저장 편집을 보존 ──────────
+# LevelEditor가 플레이테스트 직전에 초안을 맡기고, 다음에 에디터가 열릴 때 1회
+# 회수한다(take는 pop — 일반 진입은 영향 없음).
+func stash_editor_draft(data: Dictionary, sel: int) -> void:
+	_editor_draft = {"data": data, "sel": sel}
+
+func take_editor_draft() -> Dictionary:
+	var d := _editor_draft
+	_editor_draft = {}
+	return d
 
 func is_custom_active() -> bool:
 	return _custom_active

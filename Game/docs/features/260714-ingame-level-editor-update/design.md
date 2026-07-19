@@ -91,3 +91,17 @@ godot --headless --path Game res://Main.tscn --quit-after 80
 - 실제 게임 웹 export iframe/서브뷰 임베드형 미리보기.
 - 레벨별 플레이테스트 결과(잔여 HP, 익사 횟수, 실패 위치)를 에디터에 기록.
 - Phase 3 스키마(`cart_speed_mul`, `species_weights`, `climax`)가 도입되면 폼/검증/미리보기에 추가.
+
+<!-- anchor: level-editor-p1-fixes-260720 -->
+## P1 결함 수정 (2026-07-20)
+
+리뷰 트랜치 1에서 확정된 sev4 5건을 수정했다.
+
+1. **기본값 복원의 조용한 파일 유실** — 복원 전 ConfirmationDialog 확인을 거치고, undo 엔트리에 `StageState.persist_snapshot()`(커스텀 활성 여부 + 레벨)을 실어 Undo가 `user://levels_custom.json` 재작성까지 실제로 복구한다. redo도 대칭(다시 삭제).
+2. **미저장 종료 무경고 폐기** — `_is_dirty()`(정규화 JSON 비교: int/float 왕복·다리 정렬 흡수)로 더티면 스테이지 선택/타이틀/Android 뒤로가기(에디터 진입 중 `quit_on_go_back=false` + `NOTIFICATION_WM_GO_BACK_REQUEST` 라우팅) 모두 확인 다이얼로그를 거친다.
+3. **슬라이더 드래그 undo 홍수** — `drag_started`/`drag_ended`로 제스처를 괄호치고 드래그 시작 스냅샷을 첫 변경 틱에서 1회만 push(제스처당 undo 1엔트리). 클릭 점프·키보드 스텝은 기존대로 즉시 push.
+4. **플레이테스트 세션·세이브 누수** — `StageState.begin_editor_playtest()`가 레벨/선택/소스와 SaveManager 상태를 스냅샷하고, root에 Main/LevelEditor 외 씬이 진입하는 순간(그 씬 `_ready` 전, `node_added` 게이트) 자동 복원한다. 플레이 중 커밋된 코인/해금/BEST도 시작 시점으로 되돌린다. 에디터 초안은 `stash_editor_draft`/`take_editor_draft`로 왕복 보존. `is_editor_playtest()`는 GameManager/SaveManager 쪽 추가 가드용 공개 훅. 잔여 한계: 모바일 강제 킬처럼 종료 알림 없는 죽음 시점의 커밋은 복원 불가.
+5. **영속 경로 헤드리스 가드** — 읽기 가드와 동일 기준(`_persist_allowed()`)을 쓰기/삭제에 적용: 헤드리스에선 `replace_levels(persist=true)`가 파일을 만들지 않고 커스텀 활성으로 표시하지 않으며(`runtime://headless-nopersist`), `clear_custom_levels()`는 파일을 지우지 않는다.
+
+셀프테스트(`LogicTests.gd`의 `# --- level editor P1 (260720) ---` 블록): `leveleditor-headless-persist-guard`, `leveleditor-headless-clear-guard`, `leveleditor-undo-restores-persist-state`, `leveleditor-undo-entry-inverse`, `leveleditor-slider-undo-coalesce`, `leveleditor-playtest-sandbox-restores`, `leveleditor-draft-stash-roundtrip`, `leveleditor-dirty-canonical`.
+<!-- /anchor: level-editor-p1-fixes-260720 -->
