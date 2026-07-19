@@ -42,7 +42,13 @@ var _move_revert_at := 0.0   # revert to Idle if no new hop arrives past this ti
 const MODEL_YAW_OFFSET: float = PI
 const HERO_HEIGHT := 1.3            # 1타일보다 살짝 큰 영웅 키(Test Ch ≈1.24와 유사)
 const FALLBACK_GLB := "res://scripts/Test Ch.glb"
-# Hero = Healer 01.glb (dedicated rig, 156 clips). First-choice visual. Idle loop + Run playback/revert while moving.
+# Hero = procedural voxel swordsman (tools/build_hero_glb.gd — character-parity pass, matches
+# the voxel goblin/slime/cart family). TOP visual priority. Static mesh: no AnimationPlayer,
+# the pivot hop arc + landing squash carry the motion (goblin/slime precedent). 4-way facing
+# via _face_direction yaw (faces -Z at rest, shipped-glb convention).
+const HERO_VOXEL_GLB := "res://scripts/glbs/hero_voxel.glb"
+const HERO_VOXEL_HEIGHT := 1.4  # above mobs (goblin 1.15), under strong enemy 1.6 / wagon 1.7.
+# Fallback hero = Healer 01.glb (dedicated rig, 156 clips). Idle loop + Run playback/revert while moving.
 const HEALER_GLB := "res://scripts/glbs/Healer 01.glb"
 const HEALER_HEIGHT := 1.5         # hero presence (balanced against the wagon's 1.7 target). Taller than one tile.
 const HEALER_IDLE := ["Idle", "Idle01", "Idle02"]
@@ -83,7 +89,16 @@ func _install_shadow() -> void:
 func _build_visual() -> void:
 	_move_names = []
 	_moving = false
-	# First choice: hero = Healer 01.glb (dedicated rig, polished Idle/move animations).
+	# Top choice: procedural voxel hero (character-parity pass). Static mesh — _anim stays
+	# null, so the move-clip wiring below is a natural no-op; hop arc/squash animate the pivot.
+	var voxel := CharacterMesh.build(HERO_VOXEL_GLB, HERO_VOXEL_HEIGHT)
+	if not voxel.is_empty():
+		_sprite = null
+		_model = voxel["pivot"]
+		add_child(_model)
+		_anim = null
+		return
+	# Fallback: hero = Healer 01.glb (dedicated rig, polished Idle/move animations).
 	# CharacterMesh.build returns with the Idle loop already playing. The white-hair recolor is only for the
 	# old Warrior fallback, so skip it here and keep the healer's original look. 4-way facing is handled by _face_direction's yaw (pivot).
 	var healer := CharacterMesh.build(HEALER_GLB, HEALER_HEIGHT, HEALER_IDLE)
@@ -95,7 +110,7 @@ func _build_visual() -> void:
 		if _anim != null:
 			_move_names = HEALER_MOVE  # move-clip wiring is active only on this branch (fallbacks lack Run01, so it stays off).
 		return
-	# Second-choice fallback: white-haired knight 4-way billboard sprite (reference art). Falls back to the hero glb on failure.
+	# Third-choice fallback: white-haired knight 4-way billboard sprite (reference art). Falls back to the hero glb on failure.
 	var spr := CharacterMesh.build_billboard(KNIGHT_TEX["front"], KNIGHT_HEIGHT)
 	if spr != null:
 		_dir_tex.clear()

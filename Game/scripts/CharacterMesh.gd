@@ -32,6 +32,7 @@ const NATIVE_HEIGHT := {
 	"res://scripts/glbs/slime_salmon.glb": 1.04,  # 연어 토핑 변형(같은 빌더; slime.glb 자리에 스왑 가능).
 	"res://scripts/glbs/cart.glb": 1.59,    # procedural grail wagon (build_cart_glb.gd); AABB measured at export.
 	"res://scripts/glbs/Healer 01.glb": 48.43,  # hero healer (measured at settled Idle pose; same rig scale as Warrior/Wizard).
+	"res://scripts/glbs/hero_voxel.glb": 1.15,  # procedural voxel hero swordsman (build_hero_glb.gd); AABB measured at export.
 }
 const FALLBACK_NATIVE_H := 45.0
 const DEFAULT_IDLE := ["Idle", "Idle01", "Idle02"]

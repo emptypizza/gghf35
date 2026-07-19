@@ -1552,6 +1552,43 @@ func _ready() -> void:
 	StageState.current = lep_stage_before
 	# --- /level editor P1 (260720) ---
 
+	# --- character parity P1 (260720): procedural voxel hero glb + canonical roster names ---
+	# Voxel hero glb (tools/build_hero_glb.gd → glbs/hero_voxel.glb): Player's NEW top visual
+	# priority. Gates: scene_loadable (build-fallback prediction contract), CharacterMesh build,
+	# baked texture+emission material (vertex-color-only meshes import WHITE — slime precedent),
+	# and NATIVE_HEIGHT registration that matches the actual mesh AABB (an unregistered glb gets
+	# FALLBACK_NATIVE_H 45 → the hero would spawn ~40x too small; a stale value skews scale).
+	_check("hero-voxel-scene-loadable", CharacterMesh.scene_loadable(Player.HERO_VOXEL_GLB))
+	var hv := CharacterMesh.build(Player.HERO_VOXEL_GLB, Player.HERO_VOXEL_HEIGHT)
+	var hv_ok := not hv.is_empty()
+	var hv_tex_ok := false
+	var hv_scaled_h := 0.0
+	if hv_ok:
+		var hv_mesh := _first_mesh_instance(hv["model"])
+		if hv_mesh != null and hv_mesh.mesh != null and hv_mesh.mesh.get_surface_count() > 0:
+			var hv_mat := hv_mesh.mesh.surface_get_material(0) as BaseMaterial3D
+			hv_tex_ok = hv_mat != null and hv_mat.albedo_texture != null \
+					and hv_mat.emission_enabled and hv_mat.emission_texture != null
+			# Static single-mesh model at identity transform: mesh AABB = native AABB, so the
+			# scaled height must land on the build target iff NATIVE_HEIGHT matches reality.
+			hv_scaled_h = hv_mesh.mesh.get_aabb().size.y * (hv["model"] as Node3D).scale.y
+		(hv["pivot"] as Node).free()
+	_check("hero-voxel-glb-loads", hv_ok)
+	_check("hero-voxel-glb-textured", hv_tex_ok)
+	_check("hero-voxel-native-height",
+		CharacterMesh.NATIVE_HEIGHT.has(Player.HERO_VOXEL_GLB)
+		and absf(hv_scaled_h - Player.HERO_VOXEL_HEIGHT) < Player.HERO_VOXEL_HEIGHT * 0.02)
+	# Canonical roster display names (260720; ids ravi/sohee/aron are save keys — unchanged):
+	# 레온(전사 W) / 루미엘(힐러 S) / 포포(마법사 D). Display text only.
+	var hv_names := []
+	for hv_d in HeroRoster.DEFS:
+		hv_names.append(String(hv_d["name"]))
+	_check("roster-canonical-names", hv_names == ["레온", "루미엘", "포포"]
+		and HeroRoster.hero_at(0).name == "레온"
+		and HeroRoster.hero_at(1).name == "루미엘"
+		and HeroRoster.hero_at(2).name == "포포")
+	# --- /character parity P1 (260720) ---
+
 	print("[selftest] ALL PASS" if _fail == 0 else "[selftest] %d FAIL" % _fail)
 	get_tree().quit(0 if _fail == 0 else 1)
 

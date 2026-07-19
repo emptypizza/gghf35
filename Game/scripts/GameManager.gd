@@ -128,7 +128,8 @@ func _warm_character_meshes() -> void:
 		warm_paths.append(hero.glb)
 	warm_paths.append(Enemy.ENEMY_STRONG_GLB)
 	warm_paths.append("res://scripts/glbs/cart.glb")  # grail wagon glb (small, cheap to preload; fills the cache).
-	warm_paths.append(Player.HEALER_GLB)  # hero Healer glb — removes the first-spawn hitch (smoother first-frame entry).
+	warm_paths.append(Player.HERO_VOXEL_GLB)  # top-priority voxel hero (small, fills the cache).
+	warm_paths.append(Player.HEALER_GLB)  # hero Healer glb fallback — removes the first-spawn hitch if the voxel glb is missing.
 	CharacterMesh.warm(warm_paths)
 
 func _spawn_actors() -> void:
