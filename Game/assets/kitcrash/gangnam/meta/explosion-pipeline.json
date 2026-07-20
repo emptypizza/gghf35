@@ -1,0 +1,219 @@
+{
+  "target": "asset",
+  "mode": "explode",
+  "prompt": "Corrected six-frame 2x3 comic vehicle explosion sequence with wide magenta margins around every cell, from ignition to fireball, tire and star debris, smoke and embers; modern pixel-inspired arcade FX on solid #FF00FF, no vehicles, people, text, UI, gore, or watermark.",
+  "role": "",
+  "input": "/Users/choimarc/.codex/generated_images/019f7f82-2b98-7021-b0c8-b87af0fe4876/call_aItD77Z6Zzh6UZaizYmCGZJF.png",
+  "threshold": 100,
+  "edge_threshold": 150,
+  "duration": 90,
+  "rows": 3,
+  "cols": 2,
+  "cell_size": 256,
+  "fit_scale": 0.86,
+  "trim_border": 4,
+  "edge_clean_depth": 3,
+  "align": "center",
+  "shared_scale": true,
+  "component_mode": "all",
+  "component_padding": 4,
+  "min_component_area": 8,
+  "edge_touch_margin": 0,
+  "frame_labels": [
+    "explosion-1",
+    "explosion-2",
+    "explosion-3",
+    "explosion-4",
+    "explosion-5",
+    "explosion-6"
+  ],
+  "frames": [
+    {
+      "grid": [
+        0,
+        0
+      ],
+      "source_box": [
+        0,
+        0,
+        627,
+        418
+      ],
+      "component_mode": "all",
+      "component_count": 21,
+      "selected_component_area": null,
+      "selected_component_bbox": null,
+      "crop_bbox": [
+        296,
+        187,
+        438,
+        284
+      ],
+      "edge_touch": false,
+      "output_size": [
+        103,
+        70
+      ],
+      "paste_position": [
+        76,
+        93
+      ]
+    },
+    {
+      "grid": [
+        0,
+        1
+      ],
+      "source_box": [
+        627,
+        0,
+        1254,
+        418
+      ],
+      "component_mode": "all",
+      "component_count": 25,
+      "selected_component_area": null,
+      "selected_component_bbox": null,
+      "crop_bbox": [
+        163,
+        156,
+        349,
+        291
+      ],
+      "edge_touch": false,
+      "output_size": [
+        135,
+        98
+      ],
+      "paste_position": [
+        60,
+        79
+      ]
+    },
+    {
+      "grid": [
+        1,
+        0
+      ],
+      "source_box": [
+        0,
+        418,
+        627,
+        836
+      ],
+      "component_mode": "all",
+      "component_count": 23,
+      "selected_component_area": null,
+      "selected_component_bbox": null,
+      "crop_bbox": [
+        260,
+        83,
+        454,
+        239
+      ],
+      "edge_touch": false,
+      "output_size": [
+        141,
+        113
+      ],
+      "paste_position": [
+        57,
+        71
+      ]
+    },
+    {
+      "grid": [
+        1,
+        1
+      ],
+      "source_box": [
+        627,
+        418,
+        1254,
+        836
+      ],
+      "component_mode": "all",
+      "component_count": 34,
+      "selected_component_area": null,
+      "selected_component_bbox": null,
+      "crop_bbox": [
+        105,
+        53,
+        407,
+        251
+      ],
+      "edge_touch": false,
+      "output_size": [
+        220,
+        144
+      ],
+      "paste_position": [
+        18,
+        56
+      ]
+    },
+    {
+      "grid": [
+        2,
+        0
+      ],
+      "source_box": [
+        0,
+        836,
+        627,
+        1254
+      ],
+      "component_mode": "all",
+      "component_count": 6,
+      "selected_component_area": null,
+      "selected_component_bbox": null,
+      "crop_bbox": [
+        244,
+        8,
+        471,
+        205
+      ],
+      "edge_touch": false,
+      "output_size": [
+        165,
+        143
+      ],
+      "paste_position": [
+        45,
+        56
+      ]
+    },
+    {
+      "grid": [
+        2,
+        1
+      ],
+      "source_box": [
+        627,
+        836,
+        1254,
+        1254
+      ],
+      "component_mode": "all",
+      "component_count": 23,
+      "selected_component_area": null,
+      "selected_component_bbox": null,
+      "crop_bbox": [
+        128,
+        19,
+        371,
+        202
+      ],
+      "edge_touch": false,
+      "output_size": [
+        177,
+        133
+      ],
+      "paste_position": [
+        39,
+        61
+      ]
+    }
+  ],
+  "edge_touch_frames": []
+}

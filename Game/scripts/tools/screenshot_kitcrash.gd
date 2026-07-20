@@ -1,12 +1,10 @@
 extends SceneTree
 
-# Windowed capture of the KIT CRASH!! minigame (KitCrash.tscn) for visual evidence.
+# Windowed capture of Gangnam Crash!! (KitCrash.tscn) for visual evidence.
 # MUST run non-headless so there is a real framebuffer to read back:
 #   godot --path Game --script res://scripts/tools/screenshot_kitcrash.gd
-# (a window flashes briefly). Captures the internal title screen, then deterministically
-# drives one run — start → lock angle → lock power → CRASH → flight — via the node's own
-# methods (the input path is pointer/keyboard, which a SceneTree script cannot synthesise
-# cleanly) and grabs a couple of mid-flight frames.
+# The capture drives the normal screen phases, then injects deterministic sim
+# states solely to expose every generated collision vehicle and effect.
 
 var _frame := 0
 var _done := false
@@ -22,17 +20,57 @@ func _initialize() -> void:
 	change_scene_to_file("res://KitCrash.tscn")
 	RenderingServer.frame_post_draw.connect(_on_post_draw)
 
+func _apply_capture_size() -> void:
+	var requested := OS.get_environment("NORDIC_SHOT_SIZE")
+	var parts := requested.split("x")
+	if parts.size() != 2:
+		return
+	var width := int(parts[0])
+	var height := int(parts[1])
+	if width > 0 and height > 0:
+		DisplayServer.window_set_size(Vector2i(width, height))
+
 func _grab(tag: String) -> void:
-	var img := get_root().get_texture().get_image()
-	if img == null:
+	var image := get_root().get_texture().get_image()
+	if image == null:
 		return
 	var dir := _shot_dir()
 	DirAccess.make_dir_recursive_absolute(dir)
-	var path := "%s/kitcrash_%s.png" % [dir, tag]
-	if img.save_png(path) == OK:
-		print("saved ", tag, " size=", img.get_size())
+	var path := "%s/gangnam_crash_%s.png" % [dir, tag]
+	if image.save_png(path) == OK:
+		print("saved ", tag, " size=", image.get_size())
 	else:
 		push_error("screenshot_kitcrash: failed to save " + path)
+
+func _force_collision(kind: String) -> void:
+	if _kc == null or _kc._game == null:
+		return
+	var game = _kc._game
+	_kc._hit_seen.clear()
+	_kc._impact_fx.clear()
+	game.phase = "fly"
+	game.grounded = false
+	game.px = 880.0
+	game.py = float(game.GROUND_Y) - 8.0
+	game.vx = 520.0
+	game.vy = 80.0
+	game.pops = []
+	game.rainbow = 0.0
+	game.boxes = [{"x": game.px, "type": kind, "hit": false}]
+	game.step(0.001)
+	_kc._advance_impact_fx(game, 0.001)
+
+func _force_result() -> void:
+	if _kc == null or _kc._game == null:
+		return
+	var game = _kc._game
+	game.phase = "stopped"
+	game.stopped_t = 1.2
+	game.dist = 128.45
+	game.best = 128.45
+	game.new_best = true
+	game.result = {"dist": 128.45, "best": 128.45, "new_best": true}
+	_kc.best_ever = 128.45
 
 func _on_post_draw() -> void:
 	_frame += 1
@@ -40,27 +78,45 @@ func _on_post_draw() -> void:
 		_kc = get_root().get_node_or_null("KitCrash")
 
 	match _frame:
+		1:
+			_apply_capture_size()
 		2:
 			_grab("title")
 		4:
 			if _kc != null:
 				_kc._action("start")
-		8:
-			# lock angle at whatever the gauge is now (deterministic enough for a shot)
+		7:
+			_grab("crane_aim")
+		9:
 			if _kc != null and _kc._game != null:
 				_kc._game.lock_angle()
 		12:
+			_grab("crane_power")
+		15:
 			if _kc != null and _kc._game != null:
 				_kc._game.lock_power()
-		140:
-			_grab("flight_a")
-		230:
-			_grab("flight_b")
-		340:
-			# by now the run has stopped long enough (stopped_t > 0.9) for the result panel
+		35:
+			_grab("crane_release")
+		80:
+			_grab("taxi_flight")
+		100:
+			_force_collision("kit")
+		116:
+			_grab("collision_bus")
+		130:
+			_force_collision("rainbow")
+		146:
+			_grab("collision_delivery")
+		160:
+			_force_collision("wet")
+		180:
+			_grab("collision_traffic")
+		200:
+			_force_result()
+		202:
 			_grab("result")
 
-	if _frame >= 360:
+	if _frame >= 220:
 		_done = true
 
 func _process(_delta: float) -> bool:

@@ -1635,6 +1635,49 @@ func _check(test_name: String, ok: bool) -> void:
 func _test_kit_crash() -> void:
 	var KCS = load("res://scripts/KitCrashSim.gd")
 
+	# Gangnam reskin asset contract. These checks intentionally live beside the
+	# unchanged sim suite so missing imports or malformed generated sheets fail CI.
+	var art_root := "res://assets/kitcrash/gangnam/"
+	var transparent_paths := [
+		"vehicles/taxi-orange.png",
+		"vehicles/bus-blue.png",
+		"vehicles/delivery-van-red.png",
+		"vehicles/traffic-gray.png",
+		"launcher/crane-body.png",
+		"launcher/crane-boom.png",
+		"fx/explosion-sheet.png",
+		"fx/smoke-sheet.png",
+	]
+	var art_load_ok := true
+	var alpha_ok := true
+	for relative_path in transparent_paths:
+		var texture := load(art_root + relative_path) as Texture2D
+		art_load_ok = art_load_ok and texture != null
+		if texture != null:
+			var image := texture.get_image()
+			alpha_ok = alpha_ok and image != null \
+				and image.get_pixel(0, 0).a < 0.01 \
+				and image.get_pixel(image.get_width() - 1, 0).a < 0.01 \
+				and image.get_pixel(0, image.get_height() - 1).a < 0.01 \
+				and image.get_pixel(image.get_width() - 1, image.get_height() - 1).a < 0.01
+	var backgrounds_ok := true
+	for filename in ["background-a.png", "background-b.png", "background-c.png"]:
+		var texture := load(art_root + "backgrounds/" + filename) as Texture2D
+		art_load_ok = art_load_ok and texture != null
+		backgrounds_ok = backgrounds_ok and texture != null \
+			and texture.get_width() >= 1200 and texture.get_height() >= 700
+	var explosion := load(art_root + "fx/explosion-sheet.png") as Texture2D
+	var smoke := load(art_root + "fx/smoke-sheet.png") as Texture2D
+	var sheets_ok := explosion != null and smoke != null \
+		and explosion.get_size() == Vector2(512, 768) \
+		and smoke.get_size() == Vector2(512, 512) \
+		and int(explosion.get_width() / 256) * int(explosion.get_height() / 256) == 6 \
+		and int(smoke.get_width() / 256) * int(smoke.get_height() / 256) == 4
+	_check("kitcrash-gangnam-assets-load", art_load_ok)
+	_check("kitcrash-gangnam-assets-alpha", alpha_ok)
+	_check("kitcrash-gangnam-backgrounds-size", backgrounds_ok)
+	_check("kitcrash-gangnam-fx-frame-counts", sheets_ok)
+
 	# Box field: same seed → identical layout; gaps/types/flags within contract.
 	var boxes_a: Array = KCS.gen_boxes(7)
 	var boxes_b: Array = KCS.gen_boxes(7)

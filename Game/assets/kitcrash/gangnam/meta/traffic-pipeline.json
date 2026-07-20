@@ -1,0 +1,11 @@
+{
+  "target": "asset",
+  "mode": "single",
+  "prompt": "Exactly three brandless gray sedans bumper-to-bumper as one wide rush-hour traffic prop, strict side profile, modern pixel-inspired arcade style, clear midday light, solid #FF00FF background, no text, logo, people, shadow, or watermark.",
+  "role": "",
+  "input": "/Users/choimarc/.codex/generated_images/019f7f82-2b98-7021-b0c8-b87af0fe4876/call_3UvYSVGCLUnfbgWNKJYd2ND2.png",
+  "threshold": 100,
+  "edge_threshold": 150,
+  "duration": 200,
+  "single_size": 512
+}

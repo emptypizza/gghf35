@@ -1,0 +1,1 @@
+Corrected six-frame 2x3 comic vehicle explosion sequence with wide magenta margins around every cell, from ignition to fireball, tire and star debris, smoke and embers; modern pixel-inspired arcade FX on solid #FF00FF, no vehicles, people, text, UI, gore, or watermark.
