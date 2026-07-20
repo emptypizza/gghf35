@@ -1,13 +1,14 @@
 class_name KitCrashSim
 extends RefCounted
 
-# KIT CRASH!! pure simulation — a 1:1 port of the Sim half of kit-crash.html
-# (canvas prototype). No nodes, no rendering, no input: fully headless-testable
-# from LogicTests.gd. All tunables live in the CFG block below (no magic numbers).
+# Gangnam Crash!! pure simulation — compatibility port of the Sim half of
+# kit-crash.html. No nodes, rendering, or input: fully headless-testable from
+# LogicTests.gd. All tunables live in the CFG block below (no magic numbers).
 #
-# Grammar: click(1) locks launch angle, click(2) locks power, a bike CRASHes the
-# stickman into a ballistic flight; bounces + boxes (kit/rainbow/wet) shape the
-# final distance in meters. Short tap in flight = smash dive, hold = boost.
+# Grammar: click(1) locks launch angle, click(2) locks power, then the launcher
+# sends the taxi into ballistic flight. Bounces and internal targets
+# (kit/rainbow/wet, rendered as traffic vehicles) shape the final distance.
+# Short tap in flight = smash dive, hold = boost.
 #
 # Coordinates mirror the HTML canvas: +y is down, ground at GROUND_Y, 1 m = PX_PER_M px.
 
@@ -50,11 +51,11 @@ const KIT_BOUNCE_KEEP := 0.8       # ...or keep this fraction of current |vy|
 const KIT_VX := 1.05
 const RAINBOW_VX := 1.26
 const RAINBOW_TIME := 1.4          # rainbow trail seconds
-const WET_VX := 0.42               # wet box: the "아 잠깐만…" brake
-const CRASH_TIME := 0.72           # bike wind-up before launch
-const BIKE_SPEED := 1400.0
-const BIKE_START_BACK := 560.0     # bike starts this far behind the player
-const BIKE_HIT_GAP := 40.0         # bike parks this close until launch
+const WET_VX := 0.42               # wet target: horizontal braking multiplier
+const CRASH_TIME := 0.72           # launcher wind-up before taxi release
+const BIKE_SPEED := 1400.0         # legacy carrier position speed (compatibility state)
+const BIKE_START_BACK := 560.0
+const BIKE_HIT_GAP := 40.0
 const SIM_CAP := 240.0             # hard cap on flight sim seconds
 const LAUNCH_X := 360.0
 const HOLD_BOOST := 0.18           # input layer: press held this long = boost, shorter = smash

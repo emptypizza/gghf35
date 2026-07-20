@@ -1653,7 +1653,7 @@ func _atlas_cells_have_clear_edges(image: Image, columns: int, rows: int) -> boo
 					return false
 	return true
 
-# --- KIT CRASH minigame sim (260720) ---------------------------------------
+# --- Gangnam Crash minigame sim + generated-art contract (260720) ----------
 # Pure-logic port of kit-crash.html: deterministic box field, gauge → launch →
 # bounce physics → stop. All checks are seeded (no randi) so CI is stable.
 # The sim is load()ed at runtime (not referenced via class_name) so this file
@@ -1848,4 +1848,4 @@ func _test_kit_crash() -> void:
 		carried_best = float(sim.best)
 	_check("kitcrash-fuzz-%d-runs-terminate" % fuzz_runs, runs_ok)
 	_check("kitcrash-fuzz-best-carryover", best_ok and carried_best > 0.0)
-# --- /KIT CRASH minigame sim (260720) --------------------------------------
+# --- /Gangnam Crash minigame (260720) --------------------------------------

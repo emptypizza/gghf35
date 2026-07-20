@@ -7,7 +7,7 @@
 260720. `kit-crash.html`(HTML5 캔버스 프로토타입, KIT RUSH 스타일 × 나나카 크래시 문법)을
 Godot 4.7 프로젝트에 미니게임으로 이식한다. 원본의 "순수 로직(Sim) / 렌더·입력(DOM) 분리"
 구조를 그대로 유지한다: 로직은 노드 없는 `RefCounted`로 헤드리스 테스트 가능하게, 렌더는
-`_draw()` 기반 씬으로. 진입은 메인 타이틀 메뉴의 KIT CRASH!! 버튼.
+`_draw()` 기반 씬으로. 진입은 메인 타이틀 메뉴의 **강남 크래시!!** 버튼.
 
 ## 핵심 설계 결정
 
@@ -34,11 +34,11 @@ Godot 4.7 프로젝트에 미니게임으로 이식한다. 원본의 "순수 로
 ```
 클릭①: 각도 게이지 정지(12°~78° 왕복)          lock_angle    KitCrashSim.gd:137
 클릭②: 파워 게이지 정지(0~1, 30~300km/h 표기)   lock_power    KitCrashSim.gd:146
-자전거 돌진 0.72s → CRASH!!! 발사               step(crash)   KitCrashSim.gd:203
+크레인 준비 0.72s → 택시 발사                     step(crash)   KitCrashSim.gd:203
 비행: 중력 2300, 공기/지면 마찰, 반발 0.52 바운스  step(fly)    KitCrashSim.gd:224
   짧은 탭 = 급강하 †×3 (착지 반발 ×1.22)         do_smash      KitCrashSim.gd:154
   길게 홀드(0.18s+) = 부스트(게이지 42/s 소모)     set_boost     KitCrashSim.gd:164
-상자: 노랑 kit=상승 바운스+† 충전 / 무지개=가속+게이지 / 회색 wet=감속 함정
+차량: 파랑 kit=상승 바운스+급강하 / 빨강 rainbow=가속+부스트 / 회색 wet=감속
                                                 _apply_box    KitCrashSim.gd:168
 |vx|<48 로 0.55s 지속 또는 240s 초과 → STOP!! → 결과(거리 m, 세션 BEST)
 ```
@@ -65,7 +65,7 @@ Godot 4.7 프로젝트에 미니게임으로 이식한다. 원본의 "순수 로
 - `Game/scripts/KitCrashSim.gd` — 순수 로직 전체(신규). 렌더 무관, `RefCounted`.
 - `Game/scripts/KitCrash.gd` — 렌더/입력/화면 상태(title|howto|game), `_draw()` 이식(신규).
 - `Game/KitCrash.tscn` — Title.tscn과 같은 thin wrapper(신규).
-- `Game/scripts/TitleScreen.gd` — KIT CRASH!! 진입 버튼 추가.
+- `Game/scripts/TitleScreen.gd` — 강남 크래시!! 진입 버튼 추가.
 - `Game/scripts/LogicTests.gd:1592` — `_test_kit_crash()` 호출, 본체는 :1635.
 
 ## 테스트 (LogicTests.gd, kitcrash-* 10 PASS)
@@ -87,7 +87,7 @@ Godot 4.7 프로젝트에 미니게임으로 이식한다. 원본의 "순수 로
   효과음만 끈다 — BGM과 SaveManager에 영속되는 전역 음소거 설정은 건드리지 않는다
   (도움말 문구 "효과음 끄기"와 일치. 리뷰에서 전역 toggle_muted 사용을 잡아 교체).
 - **BEST 영속화 없음**(원본 동작 유지). SaveManager 연동은 필요 시 별도 작업.
-- **세로 화면에선 상하 여백이 큼.** 가로 디자인을 fit 스케일로 넣는 선택의 대가.
-  모바일 최적 레이아웃(세로 전용 카메라)은 반응을 보고 결정.
-- **CI 부트 스모크는 Main.tscn만 돈다.** KitCrash.tscn은 셀프테스트+로컬 헤드리스 부트로
-  커버; CI 게이트에 씬 부트를 추가할지는 후속 판단.
+- **세로 화면에선 상하 여백이 큼.** 가로 디자인을 fit 스케일로 넣되, 여백에는 제목과
+  조작 안내를 표시한다. 세로 전용 카메라/레이아웃은 여전히 별도 작업이다.
+- **CI 부트 스모크 포함.** Main.tscn과 KitCrash.tscn을 각각 부팅해 파스/스크립트 오류를
+  검사한다.

@@ -106,43 +106,51 @@ func _on_post_draw() -> void:
 			_grab("title")
 		4:
 			if _kc != null:
+				_kc._action("howto")
+		6:
+			_grab("howto")
+		8:
+			if _kc != null:
+				_kc._action("closeHowto")
+		10:
+			if _kc != null:
 				_kc._action("start")
-		7:
+		13:
 			_grab("crane_aim")
-		9:
-			if _kc != null and _kc._game != null:
-				_kc._game.lock_angle()
-		12:
-			_grab("crane_power")
 		15:
 			if _kc != null and _kc._game != null:
+				_kc._game.lock_angle()
+		18:
+			_grab("crane_power")
+		21:
+			if _kc != null and _kc._game != null:
 				_kc._game.lock_power()
-		50:
+		56:
 			_grab("crane_release")
-		80:
+		86:
 			_grab("taxi_flight")
-		90:
+		96:
 			_force_target_lineup()
-		92:
+		98:
 			_grab("traffic_targets")
-		100:
+		106:
 			_force_collision("kit")
-		116:
+		122:
 			_grab("collision_bus")
-		130:
+		136:
 			_force_collision("rainbow")
-		146:
+		152:
 			_grab("collision_delivery")
-		160:
+		166:
 			_force_collision("wet")
-		180:
+		186:
 			_grab("collision_traffic")
-		200:
+		206:
 			_force_result()
-		202:
+		208:
 			_grab("result")
 
-	if _frame >= 220:
+	if _frame >= 228:
 		_done = true
 
 func _process(_delta: float) -> bool:

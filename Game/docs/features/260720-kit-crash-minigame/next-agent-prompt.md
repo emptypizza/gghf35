@@ -10,8 +10,9 @@ Codex가 자동으로 읽는다 — 그 경우 "너는 ~" 도입부만 빼고 �
 
 ## 1. 프로젝트 기본
 
-- 저장소: `/Users/choimarc/gghf35` (현재 작업 브랜치: `claude/kit-crash-game-logic-670dc3`,
-  워크트리 `/Users/choimarc/gghf35/.claude/worktrees/kit-crash-game-logic-670dc3`).
+- 저장소: `/Users/choimarc/gghf35`. 기본 작업 폴더는 이 루트이며 Godot 프로젝트가 실제로
+  존재하는지 `Game/project.godot`을 먼저 확인한다. 기능 브랜치
+  `claude/kit-crash-game-logic-670dc3`도 같은 기능선의 보존용 체크아웃이다.
 - **Godot 프로젝트 루트는 `Game/`** — 에디터/CLI 모두 이 폴더 기준. Godot 바이너리:
   `/opt/homebrew/bin/godot` (Android export용 mono는 `/Applications/Godot_mono.app/Contents/MacOS/Godot`).
 - 본편 게임: 「길건너용사들 — 메그러스스토리」(Crossy Heroes). 씬 흐름 `Title → StageSelect → Main`.
@@ -19,25 +20,36 @@ Codex가 자동으로 읽는다 — 그 경우 "너는 ~" 도입부만 빼고 �
 - 시작 전 필독: `CLAUDE.md`, `.claude/rules/godot.md`, `.claude/rules/docs.md`,
   `Game/docs/features/260614-grail-escort-prototype/design.md`(단일 진실 설계 문서).
 
-## 2. 방금 끝난 작업 (commit 7ba05b2) — KIT CRASH!! 미니게임
+## 2. 현재 기능선 — 강남 크래시!! 미니게임
 
 `kit-crash.html`(HTML5 캔버스 프로토타입, 원본은 `/Users/choimarc/gghf35/kit-crash.html`)을
-Godot로 이식했다. 원본의 "순수 로직(Sim) / 렌더·입력 분리"를 유지한다:
+Godot로 이식한 뒤 서울 러시아워 콘셉트로 리스킨했다. 기반 이식은 `7ba05b2`, 인수인계
+초안은 `0bef8c9`, 생성 에셋 리스킨은 `a25a9da`, 1차 피드백 보강은 `384bf50`이다.
+그 이후 보완도 같은 기능선에 이어진다. 원본의 "순수 로직(Sim) / 렌더·입력 분리"는 유지한다:
 
 - `Game/scripts/KitCrashSim.gd` — 순수 로직 심(`RefCounted`, 노드/렌더 무의존).
-  수치는 전부 상단 CFG 상수 블록(매직넘버 금지). 상자 배치용 32-bit LCG(JS
+  수치는 전부 상단 CFG 상수 블록(매직넘버 금지). 내부 목표물 배치용 32-bit LCG(JS
   `Math.imul(s,1103515245)+12345` 재현)로 시드 결정성 보장. 밸런스 튜닝은 여기서만.
 - `Game/scripts/KitCrash.gd` — 렌더/입력(Node2D `_draw()` 기반, 1280×720 디자인 좌표를
   뷰포트에 fit-scale). 내부 화면 title|howto|game, 즉시모드 버튼 rect 히트테스트,
   탭=급강하/0.18s+ 홀드=부스트 입력 상태기계. 세션 한정 BEST(`static var best_ever`),
-  M키는 미니게임 로컬 SFX 음소거(BGM·전역 설정 불변).
-- `Game/KitCrash.tscn` — thin wrapper. 진입: `TitleScreen.gd`의 KIT CRASH!! 버튼,
+  M키는 미니게임 로컬 SFX 음소거(BGM·전역 설정 불변). 생성형 강남 배경 패럴랙스,
+  견인 크레인/케이블 릴리스, 서울 택시, 차량별 폭발·연기·잔해 FX를 렌더한다.
+  세로 fit 여백은 제목·탭/홀드 안내가 있는 프레젠테이션 셸로 채우고, 공중 액션 HUD는
+  급강하 칸과 부스트 막대로 표시한다.
+- `Game/assets/kitcrash/gangnam/` — 주황 택시, 분리형 크레인, 파란 버스/빨간 배송차/
+  회색 정체 차량, 배경 패널 3종, 폭발 6프레임·연기 4프레임. 생성 프롬프트와 파이프라인
+  메타데이터도 `meta/`에 함께 보관한다.
+- `Game/KitCrash.tscn` — thin wrapper. 진입: `TitleScreen.gd`의 강남 크래시!! 버튼,
   X 버튼으로 본편 타이틀 복귀.
-- 테스트: `Game/scripts/LogicTests.gd`의 `_test_kit_crash()` — `kitcrash-*` 10건
+- 테스트: `Game/scripts/LogicTests.gd`의 `_test_kit_crash()` — 순수 로직 `kitcrash-*` 10건
   (상자 생성 결정성·게이지·발사 벡터·급강하 규칙(grounded 거부 포함)·상자 효과
-  양측 경계·시드 퍼징 60판·BEST 이월). 뮤테이션 검증 완료(가드 제거·효과 왜곡 시 FAIL 확인).
+  양측 경계·시드 퍼징 60판·BEST 이월)과 생성 에셋 6건(로드·투명도·마젠타 잔색·배경 크기·
+  FX 프레임/셀 경계). 뮤테이션 검증 완료(가드 제거·효과 왜곡 시 FAIL 확인).
 - 검증 이력: 원본 JS를 node(HEADLESS)로 굴려 8개 시드 교차 대조 — 이벤트 시퀀스 동일,
-  거리 상대 오차 2e-15. 상세 설계: `Game/docs/features/260720-kit-crash-minigame/design.md`.
+  거리 상대 오차 2e-15. 순수 로직 정본은
+  `Game/docs/features/260720-kit-crash-minigame/design.md`, 현재 렌더 정본은
+  `Game/docs/features/260720-gangnam-crash-reskin/design.md`.
 
 ## 3. 반드시 지킬 규칙 (요약 — 원문은 rules 파일)
 
@@ -65,7 +77,8 @@ cd /Users/choimarc/gghf35/.claude/worktrees/kit-crash-game-logic-670dc3   # 또�
 ```
 
 CI(`.github/workflows/selftest.yml`)는 import → Tests.tscn(`ALL PASS` + FAIL 0) →
-Main.tscn 부트 스모크를 게이트로 건다. 셀프테스트 전체는 ~5.5s — 무거운 테스트 추가 시 유의.
+Main.tscn 400프레임 → KitCrash.tscn 300프레임 부트 스모크를 게이트로 건다.
+셀프테스트 전체는 ~5.5s — 무거운 테스트 추가 시 유의.
 
 ## 5. 함정 / 주의
 
@@ -76,18 +89,17 @@ Main.tscn 부트 스모크를 게이트로 건다. 셀프테스트 전체는 ~5.
   훅은 이후 "편집 파일 경로에서 프로젝트를 유도"하도록 수정되었고 별도 세션에서 개선 작업이
   진행 중이다. 훅이 파스 에러로 편집을 막으면 에러를 읽고 코드를 고치면 된다(훅과 싸우지 말 것).
 - 여러 사람이 함께 쓰는 repo다. main 병합 전 리베이스 충돌 주의, 강제 푸시 금지.
-- KIT CRASH의 BEST는 의도적으로 세션 한정이다(원본 동작). SaveManager 스키마를 건드리려면
+- 강남 크래시의 BEST는 의도적으로 세션 한정이다(원본 동작). SaveManager 스키마를 건드리려면
   별도 작업으로 분리하고 design 문서에 남겨라.
 
 ## 6. 남은 백로그 (우선순위 제안)
 
-1. **모바일 실기 QA**: 세로 화면 fit-scale 상태에서 터치 조작감(탭/홀드 판정) 확인,
-   필요 시 HOLD_BOOST 등 CFG 튜닝.
+1. **모바일 실기 QA**: 세로 fit 프레젠테이션 셸과 가로 회전 상태에서 택시 실루엣,
+   HUD 크기, 탭/홀드 판정을 확인. 밸런스 변경은 근거와 고정 시드 회귀 테스트를 동반한다.
 2. **BEST 영속화**: SaveManager에 kit-crash best 키 추가(스키마 변경 + 마이그레이션 + 테스트).
-3. **CI 게이트 확장**: KitCrash.tscn 부트 스모크를 selftest.yml에 추가할지 판단.
-4. **전용 SFX**: 현재 기존 sfx 매핑 대체 상태 — 원본 비프 느낌의 전용 사운드 제작은
+3. **전용 SFX**: 현재 기존 sfx 매핑 대체 상태 — 원본 비프 느낌의 전용 사운드 제작은
    오디오 파이프라인 작업에서.
-5. **APK 빌드/배포**: `tools/build-machine.sh`(셀프테스트→커밋→export→검증→업로드) 사용,
+4. **APK 빌드/배포**: `tools/build-machine.sh`(셀프테스트→커밋→export→검증→업로드) 사용,
    fresh-build 검증 필수.
 
 작업을 시작하기 전에 `git log --oneline -10`과 위 검증 커맨드로 현재 상태가 그린인지

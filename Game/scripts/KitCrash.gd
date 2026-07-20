@@ -28,6 +28,7 @@ const SMOKE_FRAME_TIME := 0.12
 const WET_FLASH_TIME := 0.16
 const FX_SHAKE_DECAY := 24.0
 const CRANE_RELEASE_RATIO := 0.72
+const LETTERBOX_HINT_MIN := 96.0
 
 # ── session best, carried across runs like the HTML `bestEver` (session-only, no SaveManager) ──
 static var best_ever := 0.0
@@ -323,9 +324,8 @@ func _draw() -> void:
 	_btns.clear()
 	var now := _clock()
 
-	# Letterbox, then the generated Gangnam plates and code-rendered road fill the design rect.
-	draw_set_transform_matrix(Transform2D.IDENTITY)
-	draw_rect(Rect2(Vector2.ZERO, get_viewport_rect().size), Color("1c1c1c"), true)
+	# A portrait-safe presentation shell surrounds the fixed landscape playfield.
+	_draw_letterbox_shell()
 	draw_set_transform_matrix(_fit)
 	draw_rect(Rect2(0, 0, DW, DH), Color("139be8"), true)
 
@@ -369,6 +369,7 @@ func _draw() -> void:
 		_txt(float(g.px) - camx - 20.0, 40.0, "▲ %dm" % alt, 24, Color("d8262b"), HORIZONTAL_ALIGNMENT_LEFT, true)
 	_draw_records(g)
 	_draw_aerial(g)
+	_draw_sfx_status()
 	_draw_close_x()
 	if g.phase == "stopped":
 		_draw_stop_banner(g)
@@ -393,6 +394,56 @@ func _txt(x: float, y: float, txt: String, size: int, col: Color,
 		# approximate "Arial Black" weight with a thin same-colour outline
 		draw_string_outline(_font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size, maxi(1, int(round(size * 0.045))), col)
 	draw_string(_font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+
+func _screen_txt(x: float, y: float, txt: String, size: int, col: Color,
+		align := HORIZONTAL_ALIGNMENT_LEFT, outline := 0) -> void:
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+	var width := _font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var left := x
+	if align == HORIZONTAL_ALIGNMENT_CENTER:
+		left -= width * 0.5
+	elif align == HORIZONTAL_ALIGNMENT_RIGHT:
+		left -= width
+	var pos := Vector2(left, y)
+	if outline > 0:
+		draw_string_outline(_font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size, outline,
+			Color(0.01, 0.05, 0.09, 0.9))
+	draw_string(_font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+
+func _draw_letterbox_shell() -> void:
+	var viewport_size := get_viewport_rect().size
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+	draw_rect(Rect2(Vector2.ZERO, viewport_size), Color("071b2d"), true)
+	var scale := _fit.x.length()
+	var playfield_size := Vector2(DW, DH) * scale
+	var top_band := _fit.origin.y
+	var bottom_start := _fit.origin.y + playfield_size.y
+	var bottom_band := viewport_size.y - bottom_start
+	if top_band < LETTERBOX_HINT_MIN or bottom_band < LETTERBOX_HINT_MIN:
+		return
+
+	# The project stays portrait-first; these bands make the landscape minigame
+	# intentional and provide useful controls without changing its 1280x720 rules.
+	draw_rect(Rect2(0, top_band - 10.0, viewport_size.x, 10.0), Color("ef3b2d"), true)
+	draw_rect(Rect2(0, bottom_start, viewport_size.x, 10.0), Color("f4c542"), true)
+	var title_size := clampi(roundi(viewport_size.x * 0.070), 42, 72)
+	var body_size := clampi(roundi(viewport_size.x * 0.034), 24, 38)
+	_screen_txt(viewport_size.x * 0.5, top_band * 0.47, "강남 크래시!!", title_size,
+		Color("ff4b3e"), HORIZONTAL_ALIGNMENT_CENTER, 6)
+	_screen_txt(viewport_size.x * 0.5, top_band * 0.47 + title_size * 0.95,
+		"가로 화면에 최적화된 코믹 아케이드 미니게임", body_size,
+		Color("d8ecf8"), HORIZONTAL_ALIGNMENT_CENTER)
+	_screen_txt(viewport_size.x * 0.5, bottom_start + bottom_band * 0.37,
+		"짧게 탭  급강하   ·   길게 누르기  부스트", body_size,
+		Color("f8fbff"), HORIZONTAL_ALIGNMENT_CENTER)
+	_screen_txt(viewport_size.x * 0.5, bottom_start + bottom_band * 0.37 + body_size * 1.75,
+		"M  효과음 켜기/끄기   ·   화면을 가로로 돌리면 더 크게 플레이",
+		maxi(20, body_size - 5), Color("9fc7dd"), HORIZONTAL_ALIGNMENT_CENTER)
+	if sfx_muted:
+		_screen_txt(viewport_size.x * 0.5,
+			bottom_start + bottom_band * 0.37 + body_size * 3.35,
+			"현재 효과음 꺼짐", maxi(20, body_size - 3), Color("ffcf4a"),
+			HORIZONTAL_ALIGNMENT_CENTER)
 
 func _arc_pts(cx: float, cy: float, r: float, a0: float, a1: float, n := 24) -> PackedVector2Array:
 	var pts := PackedVector2Array()
@@ -732,17 +783,30 @@ func _draw_records(g) -> void:
 
 func _draw_aerial(g) -> void:
 	draw_set_transform_matrix(_fit)
-	draw_rect(Rect2(16, 16, 220, 116), Color(0.03, 0.10, 0.16, 0.68), true)
-	draw_rect(Rect2(16, 16, 220, 116), Color(0.76, 0.90, 0.98, 0.72), false, 2.0)
-	_txt(28, 52, "공중 액션", 26, Color("f7fbff"), HORIZONTAL_ALIGNMENT_LEFT, true)
-	draw_polyline(PackedVector2Array([
-		Vector2(30, 74), Vector2(48, 86), Vector2(66, 74), Vector2(84, 90)]), Color("dd2222"), 6)
-	var red := Color("ff5252")
-	for i in range(int(g.smash)):
-		_txt(100 + i * 20, 92, "†", 22, red, HORIZONTAL_ALIGNMENT_LEFT, true)
-	draw_polyline(PackedVector2Array([
-		Vector2(30, 112), Vector2(48, 100), Vector2(66, 112), Vector2(84, 98)]), Color("2233cc"), 6)
-	_txt(100, 118, "† %d%%" % ceili(float(g.boost)), 22, Color("7aa7ff"), HORIZONTAL_ALIGNMENT_LEFT, true)
+	draw_rect(Rect2(16, 16, 276, 120), Color(0.03, 0.10, 0.16, 0.76), true)
+	draw_rect(Rect2(16, 16, 276, 120), Color(0.76, 0.90, 0.98, 0.78), false, 2.0)
+	_txt(28, 46, "공중 액션", 24, Color("f7fbff"), HORIZONTAL_ALIGNMENT_LEFT, true)
+	_txt(28, 79, "급강하", 19, Color("ffb4ad"), HORIZONTAL_ALIGNMENT_LEFT, true)
+	for i in range(SMASH_MAX):
+		var pip_pos := Vector2(126.0 + i * 30.0, 72.0)
+		draw_circle(pip_pos, 10.0, Color("ff554d") if i < int(g.smash) else Color("384957"))
+		draw_circle(pip_pos, 10.0, Color("ffd9d4"), false, 2.0)
+	_txt(28, 116, "부스트", 19, Color("a8c8ff"), HORIZONTAL_ALIGNMENT_LEFT, true)
+	draw_rect(Rect2(106, 96, 142, 18), Color("263746"), true)
+	var boost_ratio: float = clampf(float(g.boost) / BOOST_MAX, 0.0, 1.0)
+	draw_rect(Rect2(108, 98, 138.0 * boost_ratio, 14), Color("4c82ff"), true)
+	draw_rect(Rect2(106, 96, 142, 18), Color("c8dcff"), false, 2.0)
+	_txt(256, 114, "%d%%" % ceili(float(g.boost)), 17, Color("f7fbff"),
+		HORIZONTAL_ALIGNMENT_RIGHT, true)
+
+func _draw_sfx_status() -> void:
+	if not sfx_muted:
+		return
+	draw_set_transform_matrix(_fit)
+	draw_rect(Rect2(512, 16, 196, 40), Color(0.03, 0.10, 0.16, 0.76), true)
+	draw_rect(Rect2(512, 16, 196, 40), Color("ffcf4a"), false, 2.0)
+	_txt(610, 43, "효과음 꺼짐 · M", 18, Color("ffdc73"),
+		HORIZONTAL_ALIGNMENT_CENTER, true)
 
 func _draw_close_x() -> void:
 	draw_set_transform_matrix(_fit)
@@ -853,15 +917,16 @@ func _draw_title(t: float) -> void:
 	draw_rect(Rect2(0, DH - 44, DW, 44), Color("233a63"), true)
 	_txt(24, DH - 14, "강남역풍 가상 사거리 · 브랜드 없는 코믹 아케이드 액션",
 		20, Color(1, 1, 1), HORIZONTAL_ALIGNMENT_LEFT, true)
+	_draw_sfx_status()
 	_draw_close_x()
 
 func _draw_howto() -> void:
 	draw_set_transform_matrix(_fit)
 	draw_rect(Rect2(0, 0, DW, DH), Color(0, 0, 0, 0.35), true)
 	var w := 860.0
-	var h := 470.0
+	var h := 520.0
 	var x := (DW - w) / 2.0
-	var y := 110.0
+	var y := 80.0
 	draw_rect(Rect2(x, y, w, h), Color("fbf6e8"), true)
 	draw_rect(Rect2(x, y, w, h), Color("b8342e"), false, 4)
 	_txt(DW / 2, y + 62, "게임 방법", 36, Color("111111"), HORIZONTAL_ALIGNMENT_CENTER, true)

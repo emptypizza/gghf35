@@ -1,4 +1,4 @@
-# CI gate: headless Godot selftest + Main-scene boot smoke.
+# CI gate: headless Godot selftest + main-game/minigame boot smokes.
 # See .github/workflows/README.md for the LFS caching rationale.
 name: selftest
 
@@ -117,6 +117,16 @@ jobs:
           fi
           echo "boot smoke passed: exit 0, no SCRIPT ERROR / Parse Error"
 
+      - name: Boot smoke (KitCrash.tscn, 300 frames)
+        timeout-minutes: 5
+        run: |
+          "$GODOT" --headless --path Game res://KitCrash.tscn --quit-after 300 2>&1 | tee kitcrash-smoke.log
+          if grep -nE "SCRIPT ERROR|Parse Error" kitcrash-smoke.log; then
+            echo "::error::KitCrash boot smoke contains script/parse errors (see above)"
+            exit 1
+          fi
+          echo "KitCrash boot smoke passed: exit 0, no SCRIPT ERROR / Parse Error"
+
       - name: Upload logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -126,5 +136,6 @@ jobs:
             import.log
             selftest.log
             smoke.log
+            kitcrash-smoke.log
           if-no-files-found: ignore
           retention-days: 14
