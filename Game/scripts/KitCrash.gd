@@ -18,6 +18,8 @@ const GREEN_TOP := 500.0
 const ROAD_TOP := 540.0
 const BG_PANEL_H := 500.0
 const BG_PANEL_W := 888.0
+const BG_PANEL_SEAM := 24.0
+const BG_SEAM_STEPS := 6
 const FX_CELL := 256.0
 const EXPLOSION_FRAMES := 6
 const SMOKE_FRAMES := 4
@@ -25,6 +27,7 @@ const EXPLOSION_FRAME_TIME := 0.09
 const SMOKE_FRAME_TIME := 0.12
 const WET_FLASH_TIME := 0.16
 const FX_SHAKE_DECAY := 24.0
+const CRANE_RELEASE_RATIO := 0.72
 
 # ── session best, carried across runs like the HTML `bestEver` (session-only, no SaveManager) ──
 static var best_ever := 0.0
@@ -434,13 +437,28 @@ func _draw_gangnam_background(base: Transform2D, camx: float) -> void:
 	if _backgrounds.is_empty():
 		return
 	var parallax_x := camx * 0.22
-	var start := floori(parallax_x / BG_PANEL_W) - 1
+	var stride := BG_PANEL_W - BG_PANEL_SEAM
+	var start := floori(parallax_x / stride) - 1
 	var sign_labels := ["강남대로", "교통 안내", "서울 광장"]
 	for i in range(start, start + 5):
 		var panel_index := posmod(i, _backgrounds.size())
 		var tex := _backgrounds[panel_index]
-		var x := i * BG_PANEL_W - parallax_x
-		draw_texture_rect(tex, Rect2(x, 0, BG_PANEL_W + 1.0, BG_PANEL_H), false)
+		var x := i * stride - parallax_x
+		var source_size := tex.get_size()
+		var seam_source_w := source_size.x * BG_PANEL_SEAM / BG_PANEL_W
+		var seam_slice := BG_PANEL_SEAM / BG_SEAM_STEPS
+		var source_slice := seam_source_w / BG_SEAM_STEPS
+		# Cross-fade the first 48px over the previous panel, then draw the
+		# remaining source opaque. This hides abrupt generated-plate boundaries.
+		for seam_i in range(BG_SEAM_STEPS):
+			var alpha := float(seam_i + 1) / BG_SEAM_STEPS
+			draw_texture_rect_region(tex,
+				Rect2(x + seam_i * seam_slice, 0, seam_slice + 1.0, BG_PANEL_H),
+				Rect2(seam_i * source_slice, 0, source_slice + 1.0, source_size.y),
+				Color(1, 1, 1, alpha))
+		draw_texture_rect_region(tex,
+			Rect2(x + BG_PANEL_SEAM, 0, BG_PANEL_W - BG_PANEL_SEAM + 1.0, BG_PANEL_H),
+			Rect2(seam_source_w, 0, source_size.x - seam_source_w, source_size.y))
 		# Generated plates keep signs blank; exact Korean labels are rendered here.
 		draw_rect(Rect2(x + 272.0, 150.0, 118.0, 42.0), Color("27445c"), true)
 		draw_rect(Rect2(x + 272.0, 150.0, 118.0, 42.0), Color("d5e7f2"), false, 2.0)
@@ -538,15 +556,39 @@ func _draw_crane_launcher(base: Transform2D, g, camx: float) -> void:
 	if g.phase == "angle":
 		launch_angle = ANGLE_MIN + float(g.gauge) * (ANGLE_MAX - ANGLE_MIN)
 	var boom_angle := -deg_to_rad(launch_angle)
+	if g.phase == "power":
+		boom_angle -= sin(_clock() * 24.0) * 0.008 * float(g.gauge)
+	var release_u := 0.0
 	if g.phase == "crash":
-		var u: float = clampf(float(g.crash_t) / CRASH_TIME, 0.0, 1.0)
-		var eased := u * u * (3.0 - 2.0 * u)
+		release_u = clampf(float(g.crash_t) / CRASH_TIME, 0.0, 1.0)
+		var eased := release_u * release_u * (3.0 - 2.0 * release_u)
 		boom_angle = lerpf(boom_angle, -0.05, eased)
 	var tip := _draw_crane_boom(base, pivot, boom_angle)
 	var taxi_pos := _taxi_render_position(g, camx)
 	draw_set_transform_matrix(base)
-	draw_line(tip, taxi_pos + Vector2(0, -66), Color("31383d"), 4.0)
-	draw_circle(taxi_pos + Vector2(0, -66), 5.0, Color("f0b323"))
+	var taxi_hook := taxi_pos + Vector2(0, -66)
+	var released: bool = g.phase == "crash" and release_u >= CRANE_RELEASE_RATIO
+	if released:
+		# The hook snaps free at the same moment as the launch starburst.
+		draw_line(tip, tip + Vector2(10, 34), Color("31383d"), 4.0)
+		draw_arc(tip + Vector2(12, 39), 8.0, -PI * 0.2, PI * 0.85, 12,
+			Color("f0b323"), 4.0)
+	elif g.phase == "power":
+		var tension := float(g.gauge)
+		var cable := PackedVector2Array()
+		var delta := taxi_hook - tip
+		var perpendicular := Vector2(-delta.y, delta.x).normalized()
+		for cable_i in range(9):
+			var cable_t := cable_i / 8.0
+			var wobble := sin(_clock() * 30.0 + cable_i * 1.8) \
+				* lerpf(5.0, 1.0, tension) * sin(cable_t * PI)
+			cable.append(tip.lerp(taxi_hook, cable_t) + perpendicular * wobble)
+		draw_polyline(cable, Color("192126"), 4.0 + tension * 2.0)
+		draw_polyline(cable, Color(0.95, 0.71, 0.16, 0.35 + tension * 0.45), 1.5)
+		draw_circle(taxi_hook, 6.0 + tension * 2.0, Color("f0b323"))
+	else:
+		draw_line(tip, taxi_hook, Color("31383d"), 4.0)
+		draw_circle(taxi_hook, 5.0, Color("f0b323"))
 
 func _draw_rainbow_trail(base: Transform2D, g, camx: float) -> void:
 	if float(g.rainbow) <= 0.0:
@@ -577,6 +619,25 @@ func _draw_impact_fx(base: Transform2D, camx: float) -> void:
 		var kind := String(fx.kind)
 		var age := float(fx.age)
 		var pos := Vector2(x, float(fx.y))
+		var lifetime := WET_FLASH_TIME + SMOKE_FRAMES * SMOKE_FRAME_TIME \
+			if kind == "wet" else EXPLOSION_FRAMES * EXPLOSION_FRAME_TIME
+		var wreck_alpha := clampf(1.0 - age / lifetime, 0.0, 1.0) * 0.72
+		var wreck_modulate := Color(0.34, 0.34, 0.34, wreck_alpha)
+		# Keep a darkened vehicle silhouette under the effect instead of popping
+		# the target out on the exact collision frame.
+		if kind == "kit":
+			_draw_square_sprite(base, _traffic_tex[kind] as Texture2D,
+				Vector2(x, GROUND_Y + 5.0), 174.0, 0.666, -0.10, true,
+				wreck_modulate)
+		elif kind == "rainbow":
+			_draw_square_sprite(base, _traffic_tex[kind] as Texture2D,
+				Vector2(x + 10.0, GROUND_Y + 4.0), 148.0, 0.752, 0.08, false,
+				wreck_modulate)
+		else:
+			draw_set_transform_matrix(base)
+			draw_texture_rect_region(_traffic_tex[kind] as Texture2D,
+				Rect2(x - 126.0, GROUND_Y - 66.0, 252.0, 70.0),
+				Rect2(26, 205, 460, 110), wreck_modulate)
 		if kind == "wet":
 			if age < WET_FLASH_TIME:
 				var flash_frame := mini(1, int(age / (WET_FLASH_TIME * 0.5)))
@@ -585,13 +646,23 @@ func _draw_impact_fx(base: Transform2D, camx: float) -> void:
 				var smoke_frame := mini(SMOKE_FRAMES - 1,
 					int((age - WET_FLASH_TIME) / SMOKE_FRAME_TIME))
 				_draw_fx_cell(base, _smoke_tex, pos, smoke_frame, 148.0)
+		elif kind == "kit":
+			var frame := mini(EXPLOSION_FRAMES - 1, int(age / EXPLOSION_FRAME_TIME))
+			# Bus impact rises vertically as a two-stage fire column.
+			_draw_fx_cell(base, _explosion_tex, pos, frame, 218.0)
+			_draw_fx_cell(base, _explosion_tex, pos + Vector2(0, -72),
+				maxi(0, frame - 1), 164.0, Color(1, 0.92, 0.78, 0.92))
 		else:
 			var frame := mini(EXPLOSION_FRAMES - 1, int(age / EXPLOSION_FRAME_TIME))
-			_draw_fx_cell(base, _explosion_tex, pos, frame,
-				218.0 if kind == "kit" else 178.0)
+			# Delivery impact rolls forward in the taxi's travel direction.
+			for burst_i in range(3):
+				_draw_fx_cell(base, _explosion_tex,
+					pos + Vector2(burst_i * 48.0, -burst_i * 10.0),
+					maxi(0, frame - burst_i), 168.0 - burst_i * 28.0,
+					Color(1, 1, 1, 1.0 - burst_i * 0.16))
 
 func _draw_crash_fx(base: Transform2D, g, camx: float) -> void:
-	if g.phase != "crash" or float(g.crash_t) < CRASH_TIME * 0.72:
+	if g.phase != "crash" or float(g.crash_t) < CRASH_TIME * CRANE_RELEASE_RATIO:
 		return
 	var taxi_pos := _taxi_render_position(g, camx)
 	var x := taxi_pos.x
@@ -621,19 +692,39 @@ func _draw_pops(base: Transform2D, g, camx: float, dt: float) -> void:
 		var col := Color("d8262b") if style == "r" else (Color("555555") if style == "g" else Color("111111"))
 		col.a = a
 		var text := String(p.text)
+		var vehicle_message := false
 		if text == "개봉!":
 			text = "버스 돌파! 급강하 +1"
+			vehicle_message = true
 		elif text == "상자 개봉 속도 증가":
 			text = "배송차 돌파! 부스트 충전"
+			vehicle_message = true
 		elif text == "아 잠깐만…":
 			text = "정체 구간! 감속"
-		_txt(float(p.x) - camx, float(p.y) - 40.0 * float(p.t), text,
-			size, col, HORIZONTAL_ALIGNMENT_CENTER, true)
+			vehicle_message = true
+		if vehicle_message:
+			var message_y := minf(float(p.y) - 72.0 - 40.0 * float(p.t),
+				GREEN_TOP - 18.0)
+			var message_x := float(p.x) - camx
+			var message_w := _font.get_string_size(
+				text, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
+			draw_set_transform_matrix(base)
+			draw_rect(Rect2(message_x - message_w * 0.5 - 14.0, message_y - 29.0,
+				message_w + 28.0, 38.0), Color(1, 1, 1, a * 0.90), true)
+			draw_rect(Rect2(message_x - message_w * 0.5 - 14.0, message_y - 29.0,
+				message_w + 28.0, 38.0), Color(0.06, 0.12, 0.18, a), false, 2.0)
+			_txt(message_x, message_y, text, 28, Color(0.06, 0.12, 0.18, a),
+				HORIZONTAL_ALIGNMENT_CENTER, true)
+		else:
+			_txt(float(p.x) - camx, float(p.y) - 40.0 * float(p.t), text,
+				size, col, HORIZONTAL_ALIGNMENT_CENTER, true)
 
 # ── HUD ──
 func _draw_records(g) -> void:
 	draw_set_transform_matrix(_fit)
-	var c := Color("111111")
+	draw_rect(Rect2(840, 14, 360, 76), Color(0.03, 0.10, 0.16, 0.68), true)
+	draw_rect(Rect2(840, 14, 360, 76), Color(0.76, 0.90, 0.98, 0.72), false, 2.0)
+	var c := Color("f7fbff")
 	_txt(980, 44, "최고 기록:", 24, c, HORIZONTAL_ALIGNMENT_RIGHT, true)
 	_txt(980, 76, "현재 거리:", 24, c, HORIZONTAL_ALIGNMENT_RIGHT, true)
 	_txt(1180, 44, "%.2fm" % best_ever, 24, c, HORIZONTAL_ALIGNMENT_RIGHT, true)
@@ -641,15 +732,17 @@ func _draw_records(g) -> void:
 
 func _draw_aerial(g) -> void:
 	draw_set_transform_matrix(_fit)
-	_txt(28, 52, "공중 액션", 26, Color("8a8a8a"), HORIZONTAL_ALIGNMENT_LEFT, true)
+	draw_rect(Rect2(16, 16, 220, 116), Color(0.03, 0.10, 0.16, 0.68), true)
+	draw_rect(Rect2(16, 16, 220, 116), Color(0.76, 0.90, 0.98, 0.72), false, 2.0)
+	_txt(28, 52, "공중 액션", 26, Color("f7fbff"), HORIZONTAL_ALIGNMENT_LEFT, true)
 	draw_polyline(PackedVector2Array([
 		Vector2(30, 74), Vector2(48, 86), Vector2(66, 74), Vector2(84, 90)]), Color("dd2222"), 6)
-	var red := Color("dd2222")
+	var red := Color("ff5252")
 	for i in range(int(g.smash)):
 		_txt(100 + i * 20, 92, "†", 22, red, HORIZONTAL_ALIGNMENT_LEFT, true)
 	draw_polyline(PackedVector2Array([
 		Vector2(30, 112), Vector2(48, 100), Vector2(66, 112), Vector2(84, 98)]), Color("2233cc"), 6)
-	_txt(100, 118, "† %d%%" % ceili(float(g.boost)), 22, Color("2233cc"), HORIZONTAL_ALIGNMENT_LEFT, true)
+	_txt(100, 118, "† %d%%" % ceili(float(g.boost)), 22, Color("7aa7ff"), HORIZONTAL_ALIGNMENT_LEFT, true)
 
 func _draw_close_x() -> void:
 	draw_set_transform_matrix(_fit)
@@ -747,6 +840,8 @@ func _draw_title(t: float) -> void:
 	_draw_ground(_fit, t * 40.0)
 	_draw_title_launcher(t)
 	draw_set_transform_matrix(_fit)
+	draw_rect(Rect2(390, 88, 580, 180), Color(0.03, 0.10, 0.16, 0.38), true)
+	draw_rect(Rect2(390, 88, 580, 180), Color(0.84, 0.94, 1.0, 0.72), false, 3.0)
 	var title_y := 188.0 + sin(t * 2.0) * 5.0
 	_txt(690, title_y, "강남 크래시!!", 96, Color("d8262b"),
 		HORIZONTAL_ALIGNMENT_CENTER, false, 8.0, Color(1, 1, 1))

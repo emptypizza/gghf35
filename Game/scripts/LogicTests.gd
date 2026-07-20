@@ -1627,6 +1627,32 @@ func _check(test_name: String, ok: bool) -> void:
 	if not ok:
 		_fail += 1
 
+func _image_magenta_fringe_count(image: Image) -> int:
+	var count := 0
+	for y in range(image.get_height()):
+		for x in range(image.get_width()):
+			var pixel := image.get_pixel(x, y)
+			if pixel.a > 0.05 and pixel.r > 0.88 and pixel.b > 0.88 and pixel.g < 0.18:
+				count += 1
+	return count
+
+func _atlas_cells_have_clear_edges(image: Image, columns: int, rows: int) -> bool:
+	var cell_w := floori(float(image.get_width()) / columns)
+	var cell_h := floori(float(image.get_height()) / rows)
+	for row in range(rows):
+		for column in range(columns):
+			var left := column * cell_w
+			var right := left + cell_w - 1
+			var top := row * cell_h
+			var bottom := top + cell_h - 1
+			for x in range(left, right + 1):
+				if image.get_pixel(x, top).a > 0.01 or image.get_pixel(x, bottom).a > 0.01:
+					return false
+			for y in range(top, bottom + 1):
+				if image.get_pixel(left, y).a > 0.01 or image.get_pixel(right, y).a > 0.01:
+					return false
+	return true
+
 # --- KIT CRASH minigame sim (260720) ---------------------------------------
 # Pure-logic port of kit-crash.html: deterministic box field, gauge → launch →
 # bounce physics → stop. All checks are seeded (no randi) so CI is stable.
@@ -1650,6 +1676,7 @@ func _test_kit_crash() -> void:
 	]
 	var art_load_ok := true
 	var alpha_ok := true
+	var magenta_ok := true
 	for relative_path in transparent_paths:
 		var texture := load(art_root + relative_path) as Texture2D
 		art_load_ok = art_load_ok and texture != null
@@ -1660,6 +1687,8 @@ func _test_kit_crash() -> void:
 				and image.get_pixel(image.get_width() - 1, 0).a < 0.01 \
 				and image.get_pixel(0, image.get_height() - 1).a < 0.01 \
 				and image.get_pixel(image.get_width() - 1, image.get_height() - 1).a < 0.01
+			magenta_ok = magenta_ok and image != null \
+				and _image_magenta_fringe_count(image) <= 64
 	var backgrounds_ok := true
 	for filename in ["background-a.png", "background-b.png", "background-c.png"]:
 		var texture := load(art_root + "backgrounds/" + filename) as Texture2D
@@ -1673,10 +1702,15 @@ func _test_kit_crash() -> void:
 		and smoke.get_size() == Vector2(512, 512) \
 		and int(explosion.get_width() / 256) * int(explosion.get_height() / 256) == 6 \
 		and int(smoke.get_width() / 256) * int(smoke.get_height() / 256) == 4
+	var frame_edges_ok := sheets_ok \
+		and _atlas_cells_have_clear_edges(explosion.get_image(), 2, 3) \
+		and _atlas_cells_have_clear_edges(smoke.get_image(), 2, 2)
 	_check("kitcrash-gangnam-assets-load", art_load_ok)
 	_check("kitcrash-gangnam-assets-alpha", alpha_ok)
+	_check("kitcrash-gangnam-assets-no-magenta-fringe", magenta_ok)
 	_check("kitcrash-gangnam-backgrounds-size", backgrounds_ok)
 	_check("kitcrash-gangnam-fx-frame-counts", sheets_ok)
+	_check("kitcrash-gangnam-fx-clear-cell-edges", frame_edges_ok)
 
 	# Box field: same seed → identical layout; gaps/types/flags within contract.
 	var boxes_a: Array = KCS.gen_boxes(7)

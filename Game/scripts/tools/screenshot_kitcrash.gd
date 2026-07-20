@@ -5,6 +5,8 @@ extends SceneTree
 #   godot --path Game --script res://scripts/tools/screenshot_kitcrash.gd
 # The capture drives the normal screen phases, then injects deterministic sim
 # states solely to expose every generated collision vehicle and effect.
+# `NORDIC_SHOT_SIZE=1280x720` overrides the desktop portrait fitter for
+# landscape evidence; without it the normal 1080x1920 fit path is captured.
 
 var _frame := 0
 var _done := false
@@ -60,6 +62,26 @@ func _force_collision(kind: String) -> void:
 	game.step(0.001)
 	_kc._advance_impact_fx(game, 0.001)
 
+func _force_target_lineup() -> void:
+	if _kc == null or _kc._game == null:
+		return
+	var game = _kc._game
+	_kc._hit_seen.clear()
+	_kc._impact_fx.clear()
+	game.phase = "fly"
+	game.grounded = false
+	game.px = 650.0
+	game.py = float(game.GROUND_Y) - 230.0
+	game.vx = 0.0
+	game.vy = 0.0
+	game.pops = []
+	game.rainbow = 0.0
+	game.boxes = [
+		{"x": 850.0, "type": "kit", "hit": false},
+		{"x": 1080.0, "type": "rainbow", "hit": false},
+		{"x": 1320.0, "type": "wet", "hit": false},
+	]
+
 func _force_result() -> void:
 	if _kc == null or _kc._game == null:
 		return
@@ -95,10 +117,14 @@ func _on_post_draw() -> void:
 		15:
 			if _kc != null and _kc._game != null:
 				_kc._game.lock_power()
-		35:
+		50:
 			_grab("crane_release")
 		80:
 			_grab("taxi_flight")
+		90:
+			_force_target_lineup()
+		92:
+			_grab("traffic_targets")
 		100:
 			_force_collision("kit")
 		116:
